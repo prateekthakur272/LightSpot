@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "LightSpot"
 include(":app")
+include(":engine")
