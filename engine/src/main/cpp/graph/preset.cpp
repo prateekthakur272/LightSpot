@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <optional>
 
 namespace lightspot {
 
@@ -14,6 +16,9 @@ Json Preset::toJson() const {
   }
   Json root = Json::object();
   root.set("name", name).set("schemaVersion", 1).set("operations", std::move(ops));
+  if (!brand.empty()) root.set("brand", brand);
+  if (!description.empty()) root.set("description", description);
+  if (monochrome) root.set("monochrome", true);
   return root;
 }
 
@@ -21,6 +26,9 @@ Result<Preset> Preset::fromJson(const Json& j) {
   if (!j.isObject()) return makeError(ErrorCode::ParseError, "preset must be an object");
   Preset p;
   p.name = j["name"].string();
+  p.brand = j["brand"].string();
+  p.description = j["description"].string();
+  p.monochrome = j["monochrome"].boolean(false);
   for (const Json& o : j["operations"].items()) {
     if (!o["type"].isString()) return makeError(ErrorCode::ParseError, "preset operation without a type");
     if (!o["parameters"].isNull() && !o["parameters"].isObject())
@@ -44,11 +52,20 @@ Result<Preset> Preset::parse(std::string_view text) {
 namespace {
 
 // Moves every number in `v` towards the matching one in `def` by (1 - amount).
-Json scale(const Json& v, const Json& def, double amount) {
+using HoldFn = const std::function<bool(const std::string&)>*;
+using NeutralFn = const std::function<std::optional<double>(const std::string&)>*;
+
+Json scale(const Json& v, const Json& def, double amount, HoldFn holds = nullptr, NeutralFn neutral = nullptr) {
   if (v.isNumber()) return def.isNumber() ? Json(def.number() + (v.number() - def.number()) * amount) : v;
   if (v.isObject()) {
     Json out = Json::object();
-    for (const auto& [k, child] : v.members()) out.set(k, scale(child, def[k], amount));
+    for (const auto& [k, child] : v.members()) {
+      const bool hold = k == "seed" || (holds && *holds && (*holds)(k));   // seeds and hue-like directions are not amounts
+      Json base = def[k];
+      if (!hold && child.isNumber() && neutral && *neutral)
+        if (auto n = (*neutral)(k)) base = Json(*n);
+      out.set(k, hold ? child : scale(child, base, amount, holds, neutral));
+    }
     return out;
   }
   if (v.isArray()) {
@@ -58,7 +75,7 @@ Json scale(const Json& v, const Json& def, double amount) {
       return Json::array().push(x).push(x + (y - x) * amount);
     }
     Json out = Json::array();
-    for (const Json& c : v.items()) out.push(scale(c, Json(), amount));
+    for (const Json& c : v.items()) out.push(scale(c, Json(), amount, holds, neutral));
     return out;
   }
   return v;
@@ -84,7 +101,7 @@ Result<EditDocument> applyPreset(const EditDocument& doc, const Preset& preset, 
     merged.type = po.type;
     merged.version = def->version;
     merged.enabled = true;
-    merged.params = scale(target.value(), neutral.value(), a);
+    merged.params = scale(target.value(), neutral.value(), a, &def->presetHolds, &def->presetNeutral);
 
     auto it = std::find_if(out.operations.begin(), out.operations.end(), [&](const Operation& o) { return o.type == po.type; });
     if (it != out.operations.end()) {

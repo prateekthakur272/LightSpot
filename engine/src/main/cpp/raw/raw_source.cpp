@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "geometry/resample.h"
+#include "image-io/exif.h"
 
 namespace lightspot {
 
@@ -76,6 +77,15 @@ class BayerSource : public RawSource {
 };
 
 }  // namespace
+
+std::shared_ptr<const std::vector<uint8_t>> RawSource::exif() const {
+  const RawInfo& i = info();
+  ExifFields f;
+  f.make = i.make; f.model = i.model; f.lens = i.lens;
+  f.iso = i.iso; f.shutterSeconds = i.shutterSeconds; f.aperture = i.aperture; f.focalLengthMm = i.focalLengthMm;
+  f.timestamp = i.timestamp; f.width = i.width; f.height = i.height;
+  return std::make_shared<const std::vector<uint8_t>>(buildExif(f));
+}
 
 std::shared_ptr<const RawSource> makeBayerSource(BayerData data, RawInfo info) {
   return std::make_shared<BayerSource>(std::move(data), std::move(info));

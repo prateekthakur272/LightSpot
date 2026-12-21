@@ -22,7 +22,7 @@ Design follows `photo-editor-architecture.md` / `photo-editor-tech-stack.md`.
 | `graph/tiled_export.cpp` | band-wise full-resolution export in bounded memory (see below) |
 | `platform/`, `gpu/` | build capabilities (`buildInfoJson()`: codecs, RAW, OpenCV), Vulkan probe |
 | `engine.cpp` | the JNI bridge: calls `Renderer`/`Image` directly (no C API in between); errors become `LightSpotException` |
-| `tests/`    | dependency-free test runner (142 tests) |
+| `tests/`    | dependency-free test runner (209 tests) |
 
 ## Model
 
@@ -83,6 +83,167 @@ patterns, vendor compression - are covered only by LibRaw itself.
 Building: `LIGHTSPOT_WITH_RAW` = `AUTO` (default; on when `third_party/LibRaw` exists), `ON`, `OFF`.
 `cmake/libraw.cmake` builds the vendored sources (~20 s), using zlib and libjpeg when present (deflate/lossy DNG).
 Cross-compiled for Android arm64 with NDK 27 (engine + LibRaw build cleanly; not run on a device).
+
+## Metadata
+
+JPEG sources keep their EXIF (`Image::exif()` / `ImageSource::exif()`). On file export (`ExportOptions::keepMetadata`,
+default on) it is embedded in JPEG outputs (APP1) and PNG outputs (`eXIf`), corrected for the edit: orientation reset to
+1 (the pixels are already upright), pixel dimensions updated, and the embedded thumbnail removed *including its bytes*
+(it would show the unedited picture). `stripLocation` erases the GPS block and its values. EXIF parsing is bounds checked
+(tested against truncation and per-byte corruption). Sources: JPEG (APP1), PNG (`eXIf` chunk) and RAW (built from the
+camera metadata LibRaw reports: make, model, lens, ISO, shutter, aperture, focal length, date).
+
+XMP (JPEG APP1, PNG iTXt) and IPTC (JPEG APP13) are carried too: XMP gets the same corrections (`tiff:Orientation` = 1, pixel
+dimensions, and `xmp:Thumbnails` removed because they preview the unedited picture); IPTC is reduced to its IPTC-NAA
+resource (Photoshop thumbnails and other resources are not copied). They can name places, so `stripLocation` drops XMP and
+IPTC entirely, not just GPS. PNG output carries XMP but not IPTC.
+
+## Colour profiles
+
+`ExportOptions::outputSpace` = `DisplayP3` writes the wide gamut with an ICC profile embedded (JPEG APP2, PNG `iCCP`);
+sRGB output stays untagged (JPEG) or gets an `sRGB` chunk (PNG). PPM cannot carry a profile and refuses P3. The sRGB and
+Display P3 profiles are generated in code (`color/icc.cpp`, ICC v2.1 matrix/TRC, about 3 KB); Android's own decoder
+reports them as "sRGB" / "Display P3". 
+Embedded profiles in *source* files (JPEG APP2, PNG `iCCP`) are read: sRGB is left alone, Display P3 is recognised and
+tagged (the pipeline then converts exactly), and any other RGB matrix/TRC profile (Adobe RGB, ProPhoto, Rec.2020, gamma
+curves, parametric curves) is converted to sRGB at decode time with out-of-gamut colours clipped. LUT-based, Lab-PCS, gray
+and CMYK profiles are not understood and the pixels are taken as sRGB. On a device, an Adobe RGB JPEG converts to exactly the same
+8-bit values as Android's own colour-managed decoder.
+
+## Analysis
+
+`suggestAutoEnhance()` returns a conservative "Auto" preset (exposure, tone, vibrance, white balance only for a strong
+cast) from percentiles of a 256 px proxy; `detectHorizon()` finds the dominant tilt of near-horizontal/vertical edges
+(+-20 deg) and returns the `straighten` angle that levels it, or `found = false` when nothing stands out. Both take a few
+milliseconds. Heuristics, not ML: grey-world white balance is wrong for scenes dominated by one colour, and the horizon
+needs real straight edges.
+
+## On-device tests
+
+`engine/src/androidTest` runs the JNI layer on a real device (decode/render/export, assets, region render, ICC, EXIF,
+auto features, timings). Gradle's `connectedAndroidTest` installs with a flag some vendors forbid; then install the APK
+yourself and run `adb shell am instrument -w io.github.prateekthakur272.engine.test/androidx.test.runner.AndroidJUnitRunner`.
+Measured on an Adreno 613 phone (optimized debug build, arm64): 12 MP JPEG, tone + clarity + sharpen + vignette:
+1600 px preview 590 ms cold / 0 ms cached, full-resolution JPEG export 4.2 s.
+
+### Lightroom-style develop tools
+
+| Lightroom | Operation | Parameters |
+|---|---|---|
+| Color Grading (shadows / midtones / highlights / global wheels, blending, balance) | `color-grading` | `<range>Hue` 0..360, `<range>Sat` 0..100, `<range>Lum` -100..100 for `shadows`, `midtones`, `highlights`, `global`; `blending` 0..100 (50), `balance` -100..100 |
+| Calibration | `calibration` | `redHue/redSat/greenHue/greenSat/blueHue/blueSat` -100..100 (primaries rotate/scale about the grey axis; white stays white), `shadowsTint` |
+| Dehaze | `dehaze` | `amount` -100..100: + removes haze (dark-channel prior with a whole-image plane and atmospheric light), - adds it |
+| Lens Corrections | `lens-correction` | `distortion` -100..100 (+ corrects barrel), `scale` 50..150, `caRed`/`caBlue` (lateral chromatic aberration), `vignette` -100..100, `defringePurple`/`defringeGreen` 0..100. Resamples, so whole-image only (never tiled) |
+| Detail: Sharpening | `detail` | `amount` 0..150, `radius` 0.5..3, `detail` 0..100 (halo suppression vs fine detail), `masking` 0..100 (edge mask) |
+| Texture | `texture` | `amount` -100..100 (mid-frequency, spares strong edges) |
+| Tone Curve: Parametric | `parametric-curve` | `highlights/lights/darks/shadows` -100..100, `shadowSplit/midSplit/highlightSplit` |
+| Color Mixer (HSL), Tone Curve (point), Temp/Tint, Vibrance, Masking (linear, radial, brush, luminance and colour range) | `hsl`, `curve`, `white-balance`, `color`, `local` | as above; every tool above also works inside `local` unless it is whole-image |
+| Auto (Tone / White Balance / Color / Dehaze buttons) | `suggestAutoEnhance(image, AutoOptions)` / Kotlin `autoEnhanceJson(setOf(AutoAdjust...))` | see below |
+
+Not included, because they need data or models this project does not have: lens *profiles* (there is no lens database: use the
+manual `lens-correction` values, or fill them from a lens database such as Lensfun in the app), Upright (automatic perspective),
+AI masks (subject, sky, people), generative remove, denoise by AI, camera profiles. These are Lightroom-*style* tools:
+the algorithms are our own and will not match Adobe's output.
+
+**Auto adjust** (`analysis/analysis.h`): exposure and tone from percentiles; **white balance** from the median chromaticity of
+the unclipped, not-very-colourful pixels (so coloured objects cannot drag the estimate), mapped to the temperature / tint that
+best expresses it and applied at 70% (grey-world is wrong for scenes without neutrals, so it needs enough candidates, a clear
+cast and a good fit; a sunset gets none); **dehaze** only when the picture is veiled (bright dark channel *and* lifted blacks
+*and* a compressed range, since neutral greys alone also have a bright dark channel); vibrance from mean saturation. Each category
+can be switched off to give separate "auto tone", "auto white balance" and "auto dehaze" buttons. Heuristics, not ML.
+
+## Low-pass planes (large-radius operations)
+
+A Gaussian with sigma = 1.5-3.5% of the long edge (clarity, ambiance, tonal contrast, glow, drama, lens blur, HDR's coarse
+scale; dehaze's dark channel) reaches hundreds of pixels, which made tiled export either recompute huge margins or blow the memory budget. These
+operations now read their low-frequency layer from a **plane** (`image/lowpass.h`): the image's encoded luma (or RGB) is
+block-averaged by `factor = max(1, sigma/2)`, blurred at that reduced size and bilinearly sampled back. For sigma < 4 px
+the factor is 1 and the plane *is* the ordinary full-resolution blur; for real radii it differs from a true Gaussian by at
+most 0.0056 (about 1.4/255) on a smooth test scene, in a layer whose output is scaled by <= 1.3.
+
+* **Whole render**: the operation builds the plane from its own input (the whole image).
+* **Tiled export**: `OperationDef::planes` declares what an operation needs; before the final pass the exporter streams the
+  image through the stages *before* it, in tiles, accumulating block sums (memory = one tile + the small plane), so
+  the tiles then need no margin (`halo = 0`) and nothing is processed twice. A `local` stage's nested operations are handled
+  one at a time, with the nested chain before them re-run as extra stages. `ExportStats::planePasses` counts the passes
+  (each re-runs the stages before it, so a chain of N such operations costs up to N extra partial passes of the pipeline).
+* **`renderRegion`** builds the planes once per edit (one streaming pass over the whole image) and caches them
+  (`Renderer::cachedPlaneSets()`), so panning a 100% view reuses them; the first region request after changing an operation
+  that has planes costs that pass.
+* Tests check tiled == whole for every plane operation with several tile shapes (incl. rotated sources and nested `local`),
+  region == full render, builder independence of how the image is cut, and the plane's accuracy.
+
+## GPU (Vulkan)
+
+`RenderOptions::gpu` (`Off` default, `Auto`, `Always`; Kotlin `render(gpu = GpuMode.AUTO)`) runs *per-pixel* operations on a
+Vulkan compute device for interactive preview. Kernels (`gpu/shaders/pointwise.comp`, one shader with an opcode, SPIR-V
+embedded as `gpu/pointwise_spv.inc`, regenerate with `gpu/shaders/build.sh` using the NDK's `glslc`): exposure, white balance,
+tone, parametric curve, color, curves, brightness, vignette, black & white. The CPU prepares every parameter and lookup table (the same code
+the CPU path uses), the shader only does the per-pixel arithmetic. A run of consecutive supported operations is one upload,
+one dispatch per operation, one download; anything else, and every failure or missing Vulkan, falls back to the CPU
+(reported in `RenderResult.warnings`/`gpuOperations`). `Auto` uses `gpuWorthIt()`: a run must contain enough heavy work to
+pay for moving the image. **Exports always use the CPU**, which stays the reference.
+
+* **Accuracy**: GPU `pow`/`exp` are not bit-identical to the CPU's. On an Adreno 613 each kernel and an 8-operation chain
+  match the CPU render to within 1 level of 8-bit (mean difference ~1e-4).
+* **Speed** (Adreno 613 phone, 12 MP source, per-pixel operations only, median of 9; the device is noisy run to run):
+
+| per-pixel operations | CPU 1280 px | GPU 1280 px | CPU 2400 px | GPU 2400 px |
+|---|---|---|---|---|
+| 1 (exposure) | 14-18 ms | 31-35 ms | 53-75 ms | 137-169 ms |
+| 4 (+ white balance, tone, color) | 112-158 ms | 51-101 ms | 719 ms | 201-251 ms |
+| 8 (+ curve, brightness, vignette, B&W) | 311-400 ms | 69-120 ms | 1310-1490 ms | 273-311 ms |
+
+  So the GPU is worthwhile for heavy runs (3.6-5.4x at 2400 px) and slower for a lone multiply; the transfer is ~30 ms per
+  megapixel. Not done: blur-based operations, 3D LUT, HSL, grain and the filters built from them on the GPU (they run on the
+  CPU between GPU runs), and keeping the image on the GPU across a run of mixed operations.
+
+## Camera and film looks
+
+`graph/camera_looks.cpp` holds 85 looks in the style of well-known film stocks, in-camera picture controls and renderings, grouped by
+`Preset::brand` (`LightSpotCatalog.looksByBrand()` in Kotlin): **Kodak** (Portra 160/400/800, Ektar 100, Gold 200, ColorPlus 200,
+Ultramax 400, Kodachrome 64, Ektachrome E100, Tri-X 400 and 1600, T-Max 100, Vision3 500T/250D, Aerochrome), **Fujifilm** (Velvia
+50/100, Provia, Astia, Superia 400, Pro 400H, Classic Chrome, Classic Neg., Eterna, Nostalgic Neg., Reala Ace, Acros with yellow
+and red filters, Sepia, Instax), **Nikon** Picture Controls (Standard, Neutral, Vivid, Landscape, Portrait, Flat, the
+monochromes, and creative controls such as Dream, Pop, Somber), **Hasselblad** (Natural Colour, soft, B&W), **Canon** Picture
+Styles, **Sony** Creative Looks, **Leica**, **Ilford** (HP5, Delta 3200, FP4, Pan F, SFX infrared), **Polaroid**, **CineStill**
+(800T and 50D with halation), **Lomography** and **Agfa**.
+
+These are *original approximations* of each look's character (contrast curve, colour casts in shadows and highlights, saturation
+by hue, grain, halation, vignette), made from the engine's own operations and tuned by eye on real photographs. They are not the
+manufacturers' colour science, profiles or LUTs, and are not affiliated with or endorsed by them; the names only say what a look is
+modelled on. Every look is an ordinary preset: apply it at any strength, then keep editing, or copy its JSON and change it. Each has
+a one-line `description`, and black-and-white looks have `monochrome: true`.
+
+What they needed from the engine: **halation** (`halation`: a coloured glow around bright areas, a whole-image plane so it tiles),
+a **channel mixer** (`channel-mixer`: for Aerochrome's false colour and infrared black and white), and **black-white `mix`** (so a
+monochrome look's strength fades it back to colour). Applying a preset at partial strength also no longer interpolates *hue angles*
+(half of "teal shadows" used to become "yellow-green shadows"). Tests check, for every look: valid operations, every strength
+renders cleanly, monochrome looks are neutral and colour looks keep colour, the family orderings that define them (Velvia over
+Provia over Classic Chrome, Vivid over Standard over Neutral over Flat, Ektar over Portra, Delta 3200 grainier and harder than
+FP4, ...), skin hue preserved by the portrait looks, and tiled export equal to the whole render.
+
+## Real-image checks
+
+`tests/real_image_check.cpp` (target `lightspot_real_check`, not part of the unit tests) runs the engine over real files:
+`tests/fetch_real_images.sh <dir>` downloads the public Kodak test set and two CC0 camera RAW files (Canon 5D Mark III DNG,
+Panasonic G9 RW2), then `lightspot_real_check <dir>`. For every PNG/JPEG it runs every operation with strong settings (finite,
+sane brightness, geometry that must not zoom or fill with black, tiled export equal to the whole render), all looks, Auto, previews
+at several sizes, region renders, PNG/JPEG export round trips and a leak check; for RAW it checks the metadata, develop controls,
+exposure plausibility, tiled export and region render, and compares the colour with LibRaw's own pipeline. It also sweeps every
+operation, look and Auto over 11 odd sizes (1x1 ... 255x3). It builds with the NDK too, so the same check ran on a phone.
+
+Bugs this found that the unit tests had not: `perspective` zoomed ~5x into a corner (the rotation moved the picture's centre);
+Auto white balance treated a frame of green leaves as neutral and proposed a +131 magenta tint; Auto exposure pushed a portrait's
+bright background from 12% to 30% clipped; Auto crashed on a 1x1 picture; untagged 16-bit PNGs decoded far too bright (libpng
+assumes linear light); CMYK JPEGs could not be decoded. Known limits: GoPro `.gpr` is not supported by LibRaw 0.21.4 (reported as an
+error), 12-bit JPEG, WebP/GIF/TIFF/BMP/HEIC need decoding by the platform (Android `BitmapFactory`/`ImageDecoder`) and
+`LightSpotImage.fromRgba8`. On the test phone a 22 MP RAW renders in 4.6 s and exports in 12.4 s (the plane pass re-develops it).
+
+## Optional dependencies (Android)
+
+`-Plightspot.opencv=false` (Gradle property) drops OpenCV: the release AAR goes from about 64 MB to 5 MB. Nothing in the
+engine calls OpenCV yet (it is linked and reported by `buildInfo`). Vulkan is linked and used for the GPU path above.
 
 ## Tiled export
 
@@ -167,6 +328,8 @@ macOS `ru_maxrss` overstates both because freed large blocks stay resident; use 
 | Noir | `noir` | `strength`, `wash`, `grain`, `vignette`, `seed` |
 | Black & White | `black-white` | `filter` neutral/red/orange/yellow/green/blue, `contrast`, `brightness`, `toning` |
 | Frames | `frame` | `style` solid/rounded/double/polaroid, `width` 0..30 (% of short edge), `r`,`g`,`b` |
+| Double Exposure, textures, light leaks, frames with alpha | `overlay` | `asset` (image id), `blend` normal/multiply/screen/overlay/soft-light/add/difference/lighten/darken, `fit` cover/contain/stretch, `opacity`, `scale`, `offsetX`/`offsetY`, `flipH`; combine with `local` for a masked blend |
+| Colour looks from `.cube` files | `lut` | `asset` (LUT id), `amount` 0..100; trilinear, applied in sRGB-encoded space |
 | Looks | `builtinLooks()` / `looksJson()` / `applyPreset()` | 17 presets, applied at any strength |
 
 All of these are pure functions of the working image, deterministic for a given `seed`, relative to the long edge, and
@@ -175,8 +338,10 @@ neighbourhood ones declare exact halos, and tests check tiled export equals whol
 `perspective`, `expand` and `heal` are `tileable = false` (exported by whole-image rendering) and, like geometry, cannot
 be part of a preset or a `local` adjustment. `operationsJson()` lists every operation with its defaults.
 
-**Not implemented** (need something other than a pixel filter): *Text* (font rendering), *Double Exposure* (a second
-image as input), *Face Enhance* and *Head Pose* (face detection/ML). Snapseed's exact algorithms are not public: these
+Binary data (LUT files, overlay images) is registered once in the `AssetStore` (`graph/assets.h`; JNI
+`LightSpotAssets`) and operations refer to it by a content-derived id, which also keeps cache keys correct.
+
+**Not implemented** (need something other than a pixel filter): *Text* (font rendering), *Face Enhance* and *Head Pose* (face detection/ML). Snapseed's exact algorithms are not public: these
 are our own implementations of each tool's behaviour, so results resemble but do not match Snapseed pixel for pixel.
 Expand's "smart" fill is mirror-and-blur, not content-aware synthesis; Healing is a colour-matched clone, not inpainting.
 
@@ -211,8 +376,8 @@ cmake --build /tmp/lightspot-build -j
 On Android, Gradle builds this same `CMakeLists.txt` (the `engine` module's `externalNativeBuild`) for every ABI: it
 produces the static library `lightspot_engine` and the shared library `libengine.so` (`engine.cpp` = JNI glue,
 which links the whole engine). Unit tests are skipped there (`LIGHTSPOT_BUILD_TESTS` defaults to OFF on Android) and
-run on a host with the commands above. The NDK has no libpng or libjpeg, so on Android PNG/JPEG are off until those
-libraries are supplied under `third_party/`; `NativeLib.buildInfo()` reports what a build supports.
+run on a host with the commands above. The NDK has no libpng or libjpeg, so Android builds the vendored libpng 1.6.47 and libjpeg-turbo 3.1.0
+(`LIGHTSPOT_VENDOR_CODECS`, NEON on arm64); `NativeLib.buildInfo()` reports what a build supports.
 
 Measured on an Apple-silicon laptop, multi-threaded CPU:
 12 MP source, 4 basic operations: cold 1600 px preview 70 ms, slider on the last node 13 ms, full-resolution
@@ -223,17 +388,17 @@ backend (milestone 6) matter.
 
 ## Known limits (deliberate, not yet done)
 
-* **Export memory**: bounded by tiling, but large-radius neighbourhood operations need a margin of about
-  `3 x 1.5% x long edge` for clarity (360 px at 8000 px), so a strong clarity or denoise at 48 MP cannot fit a
-  256 MB budget (it still uses roughly half the whole-image memory). Removing that needs a two-pass design that
-  computes the low-frequency layer once at reduced resolution.
-* **Export size**: tiled export is full resolution only; for a smaller export use `render()` with `maxDimension`,
-  which already downscales straight from the source.
+* **Export memory**: bounded by tiling (`rows x cols` tiles; a band is cut into column segments when margins would not
+  fit the budget, `ExportStats::tileCols`; the estimate includes the assembled band and is checked against measured peaks).
+  Large-radius operations no longer need margins at all, see "Low-pass planes". Operations with a *moderate* radius
+  (sharpen, denoise, HDR's fine scale) still do, and cost recomputed margin (`recomputeFactor`).
+* **Export size**: `ExportOptions::maxDimension` limits the longest output edge by rendering from a downscaled source
+  (memory then scales with the output, not the original). Full-resolution export is tiled.
 * **Preview/`render()` still holds whole images** at the preview size (fine at 1600 px). A RAW preview between
-  half and full sensor size develops the whole frame in float (768 MB at 48 MP); a 100% zoom view needs a
-  region-render API (the sources already support `loadRegion`).
-* **Colour management**: sRGB and Display P3 (8-bit in/out, matrix based). Files can only be written as sRGB:
-  no ICC profile embedding or parsing (Little CMS) yet, so the file sinks refuse P3. Alpha is carried but only
+  half and full sensor size develops the whole frame in float (768 MB at 48 MP); for a 100% zoom view use
+  `Renderer::renderRegion()` (only the needed part of the source is read).
+* **Colour management**: sRGB and Display P3 (8-bit in/out, matrix based); files can be written as either, with an
+  embedded profile for P3. Input profiles are not parsed (sources are taken as sRGB; no Little CMS). Alpha is carried but only
   straight alpha is accepted.
 * **Per-pixel `pow`**: transfer functions are computed exactly; LUT/NEON versions come with profiling.
 * **CPU only**: the `OperationDef` is where a GPU implementation will attach.

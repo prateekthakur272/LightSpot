@@ -5,7 +5,7 @@
 //   ambiance       amount [-100,100] (0)
 //   structure      amount [-100,100] (0)
 //   Filters
-//   black-white    filter neutral|red|orange|yellow|green|blue, contrast, brightness [-100,100], toning [0,100]
+//   black-white    filter neutral|red|orange|yellow|green|blue, contrast, brightness [-100,100], toning [0,100], mix [0,100] (100)
 //   noir           strength 50, wash 0, grain 20, vignette 30 [0,100], seed
 //   glamour-glow   glow [0,100] (0), saturation, warmth [-100,100]
 //   tonal-contrast high, mid, low [-100,100]
@@ -17,11 +17,20 @@
 //   vintage        fade, warmth, saturation[-100,100], vignette
 //   retrolux       leak, leakAngle, scratches, contrast, saturation, grain, seed
 //   frame          style solid|rounded|double|polaroid, width [0,30], r, g, b [0,1]
+//   lut            asset (id from AssetStore::putLut), amount [0,100] (100)
+//   overlay        asset (id from AssetStore::putImage), blend normal|multiply|screen|overlay|soft-light|add|
+//                  difference|lighten|darken, fit cover|contain|stretch, opacity [0,100] (100), scale [0.1,8],
+//                  offsetX/offsetY [-1,1], flipH
+//   channel-mixer  rr rg rb / gr gg gb / br bg bb [-200,200] percent (identity: rr = gg = bb = 100), in encoded values
+//   halation       amount [0,100] (0), threshold [0,100] (70), radius [0,100] (40), hue [0,360] (8), saturation [0,100] (85)
 //   Geometry / retouch (whole-image, not tiled; never part of presets or `local`)
 //   perspective    vertical, horizontal [-100,100], rotate [-45,45], scale [50,150]
 //   expand         left, top, right, bottom [0,1], fill smart|mirror|color, r, g, b
 //   heal           spots: [{x, y, radius, sx?, sy?}] (normalized; no sx/sy = automatic source)
 #include "filters/creative.h"
+#include "filters/lut.h"
+#include "filters/overlay.h"
+#include "graph/assets.h"
 #include "graph/op_helpers.h"
 
 namespace lightspot::ops {
@@ -31,7 +40,7 @@ namespace {
 constexpr Spec kBrightness[] = {{"amount", 0, -100, 100}};
 constexpr Spec kAmbiance[] = {{"amount", 0, -100, 100}};
 constexpr Spec kStructure[] = {{"amount", 0, -100, 100}};
-constexpr Spec kBw[] = {{"contrast", 0, -100, 100}, {"brightness", 0, -100, 100}, {"toning", 0, 0, 100}};
+constexpr Spec kBw[] = {{"contrast", 0, -100, 100}, {"brightness", 0, -100, 100}, {"toning", 0, 0, 100}, {"mix", 100, 0, 100}};
 constexpr Spec kNoir[] = {{"strength", 50, 0, 100}, {"wash", 0, 0, 100}, {"grain", 20, 0, 100}, {"vignette", 30, 0, 100}, {"seed", 0, 0, 9999}};
 constexpr Spec kGlow[] = {{"glow", 0, 0, 100}, {"saturation", 0, -100, 100}, {"warmth", 0, -100, 100}};
 constexpr Spec kTonal[] = {{"high", 0, -100, 100}, {"mid", 0, -100, 100}, {"low", 0, -100, 100}};
@@ -48,6 +57,15 @@ constexpr Spec kFrame[] = {{"width", 0, 0, 30}, {"r", 1, 0, 1}, {"g", 1, 0, 1}, 
 constexpr Spec kPersp[] = {{"vertical", 0, -100, 100}, {"horizontal", 0, -100, 100}, {"rotate", 0, -45, 45}, {"scale", 100, 50, 150}};
 constexpr Spec kExpand[] = {{"left", 0, 0, 1}, {"top", 0, 0, 1}, {"right", 0, 0, 1}, {"bottom", 0, 0, 1}, {"r", 0, 0, 1}, {"g", 0, 0, 1}, {"b", 0, 0, 1}};
 
+constexpr Spec kLut[] = {{"amount", 100, 0, 100}};
+constexpr Spec kOverlay[] = {{"opacity", 100, 0, 100}, {"scale", 1, 0.1, 8}, {"offsetX", 0, -1, 1}, {"offsetY", 0, -1, 1}};
+
+constexpr Spec kHalation[] = {{"amount", 0, 0, 100}, {"threshold", 70, 0, 100}, {"radius", 40, 0, 100}, {"hue", 8, 0, 360}, {"saturation", 85, 0, 100}};
+
+constexpr Spec kMixer[] = {{"rr", 100, -200, 200}, {"rg", 0, -200, 200}, {"rb", 0, -200, 200},
+                            {"gr", 0, -200, 200}, {"gg", 100, -200, 200}, {"gb", 0, -200, 200},
+                            {"br", 0, -200, 200}, {"bg", 0, -200, 200}, {"bb", 100, -200, 200}};
+
 constexpr int kMaxHealSpots = 64;
 
 float f(const Json& n, const char* k) { return static_cast<float>(n[k].number()); }
@@ -63,6 +81,15 @@ Result<Json> normWithEnum(const Json& p, const Spec (&s)[N], const char* key, st
   for (const char* c : choices) ok = ok || v == c;
   out.set(key, ok ? v : std::string(*choices.begin()));
   return out;
+}
+
+// Asset ids are plain tokens ("lut-<hex>"); anything else is dropped so the parameters stay canonical.
+std::string assetId(const Json& p) {
+  const std::string id = p["asset"].isString() ? p["asset"].string() : "";
+  if (id.size() > 80) return "";
+  for (char c : id)
+    if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_')) return "";
+  return id;
 }
 
 void add(OperationRegistry& r, OperationDef d) { r.add(std::move(d)); }
@@ -114,19 +141,24 @@ void registerCreativeOps(OperationRegistry& r) {
   add(r, simple("brightness", kBrightness, [](const Json& n) { return isDef(n, kBrightness); },
                 [](const ImagePtr& in, const Json& n, const Frame&) { return wrap(applyBrightness(*in, f(n, "amount"))); }));
 
-  add(r, simple("ambiance", kAmbiance, [](const Json& n) { return isDef(n, kAmbiance); },
+  {
+    OperationDef d = simple("ambiance", kAmbiance, [](const Json& n) { return isDef(n, kAmbiance); },
                 [](const ImagePtr& in, const Json& n, const Frame& fr) { return wrap(applyAmbiance(*in, f(n, "amount"), fr)); },
-                [](const Json&, int W, int H) { return ambianceHalo(W, H); }));
+                [](const Json&, int W, int H) { return ambianceHalo(W, H); });
+    d.planes = [](const Json&, int W, int H) { return ambiancePlanes(W, H); };
+    add(r, std::move(d));
+  }
 
   add(r, simple("structure", kStructure, [](const Json& n) { return isDef(n, kStructure); },
                 [](const ImagePtr& in, const Json& n, const Frame& fr) { return wrap(applyStructure(*in, f(n, "amount"), fr)); },
                 [](const Json&, int W, int H) { return structureHalo(W, H); }));
 
   {
-    OperationDef d = simple("black-white", kBw, [](const Json&) { return false; },
+    OperationDef d = simple("black-white", kBw, [](const Json& n) { return n["mix"].number() == 0; },
         [](const ImagePtr& in, const Json& n, const Frame&) {
-          return wrap(applyBlackWhite(*in, {n["filter"].string(), f(n, "contrast"), f(n, "brightness"), f(n, "toning")}));
+          return wrap(applyBlackWhite(*in, {n["filter"].string(), f(n, "contrast"), f(n, "brightness"), f(n, "toning"), f(n, "mix")}));
         });
+    d.presetNeutral = [](const std::string& key) -> std::optional<double> { return key == "mix" ? std::optional<double>(0) : std::nullopt; };
     d.normalize = [](const Json& p) { return normWithEnum(p, kBw, "filter", {"neutral", "red", "orange", "yellow", "green", "blue"}); };
     add(r, std::move(d));
   }
@@ -136,35 +168,52 @@ void registerCreativeOps(OperationRegistry& r) {
                   return wrap(applyNoir(*in, {f(n, "strength"), f(n, "wash"), f(n, "grain"), f(n, "vignette"), int(n["seed"].number())}, fr));
                 }));
 
-  add(r, simple("glamour-glow", kGlow, [](const Json& n) { return isDef(n, kGlow); },
+  {
+    OperationDef d = simple("glamour-glow", kGlow, [](const Json& n) { return isDef(n, kGlow); },
                 [](const ImagePtr& in, const Json& n, const Frame& fr) {
                   return wrap(applyGlamourGlow(*in, {f(n, "glow"), f(n, "saturation"), f(n, "warmth")}, fr));
                 },
-                [](const Json&, int W, int H) { return glamourHalo(W, H); }));
+                [](const Json&, int W, int H) { return glamourHalo(W, H); });
+    d.planes = [](const Json&, int W, int H) { return glamourPlanes(W, H); };
+    add(r, std::move(d));
+  }
 
-  add(r, simple("tonal-contrast", kTonal, [](const Json& n) { return isDef(n, kTonal); },
+  {
+    OperationDef d = simple("tonal-contrast", kTonal, [](const Json& n) { return isDef(n, kTonal); },
                 [](const ImagePtr& in, const Json& n, const Frame& fr) {
                   return wrap(applyTonalContrast(*in, {f(n, "high"), f(n, "mid"), f(n, "low")}, fr));
                 },
-                [](const Json&, int W, int H) { return tonalContrastHalo(W, H); }));
+                [](const Json&, int W, int H) { return tonalContrastHalo(W, H); });
+    d.planes = [](const Json&, int W, int H) { return tonalContrastPlanes(W, H); };
+    add(r, std::move(d));
+  }
 
-  add(r, simple("hdr-scape", kHdr, [](const Json& n) { return isDef(n, kHdr); },
+  {
+    OperationDef d = simple("hdr-scape", kHdr, [](const Json& n) { return isDef(n, kHdr); },
                 [](const ImagePtr& in, const Json& n, const Frame& fr) {
                   return wrap(applyHdrScape(*in, {f(n, "strength"), f(n, "saturation"), f(n, "shadows")}, fr));
                 },
-                [](const Json&, int W, int H) { return hdrHalo(W, H); }));
+                [](const Json&, int W, int H) { return hdrHalo(W, H); });
+    d.planes = [](const Json&, int W, int H) { return hdrPlanes(W, H); };
+    add(r, std::move(d));
+  }
 
-  add(r, simple("drama", kDrama, [](const Json& n) { return isDef(n, kDrama); },
+  {
+    OperationDef d = simple("drama", kDrama, [](const Json& n) { return isDef(n, kDrama); },
                 [](const ImagePtr& in, const Json& n, const Frame& fr) {
                   return wrap(applyDrama(*in, {f(n, "amount"), f(n, "saturation")}, fr));
                 },
-                [](const Json&, int W, int H) { return dramaHalo(W, H); }));
+                [](const Json&, int W, int H) { return dramaHalo(W, H); });
+    d.planes = [](const Json&, int W, int H) { return dramaPlanes(W, H); };
+    add(r, std::move(d));
+  }
 
   {
     OperationDef d = simple("lens-blur", kLens, [](const Json& n) { return n["strength"].number() == 0; },
         [](const ImagePtr& in, const Json& n, const Frame& fr) { return wrap(applyLensBlur(*in, lensOf(n), fr)); },
         [](const Json& n, int W, int H) { return lensBlurHalo(lensOf(n), W, H); });
     d.normalize = [](const Json& p) { return normWithEnum(p, kLens, "mode", {"radial", "linear"}); };
+    d.planes = [](const Json& n, int W, int H) { return lensBlurPlanes(lensOf(n), W, H); };
     add(r, std::move(d));
   }
 
@@ -195,6 +244,63 @@ void registerCreativeOps(OperationRegistry& r) {
           return wrap(applyFrame(*in, {n["style"].string(), f(n, "width"), f(n, "r"), f(n, "g"), f(n, "b")}, fr));
         });
     d.normalize = [](const Json& p) { return normWithEnum(p, kFrame, "style", {"solid", "rounded", "double", "polaroid"}); };
+    add(r, std::move(d));
+  }
+
+  {
+    OperationDef d = simple("lut", kLut, [](const Json& n) { return n["asset"].string().empty() || n["amount"].number() == 0; },
+        [](const ImagePtr& in, const Json& n, const Frame&) -> Result<ImagePtr> {
+          auto lut = AssetStore::global().lut(n["asset"].string());
+          if (!lut) return makeError(ErrorCode::NotFound, "unknown LUT asset '" + n["asset"].string() + "'");
+          return wrap(applyLut(*in, *lut, f(n, "amount") / 100.0f));
+        });
+    d.normalize = [](const Json& p) -> Result<Json> {
+      auto r = norm(p, kLut);
+      if (!r) return r;
+      Json out = r.take();
+      out.set("asset", assetId(p));
+      return out;
+    };
+    add(r, std::move(d));
+  }
+  {
+    OperationDef d = simple("overlay", kOverlay, [](const Json& n) { return n["asset"].string().empty() || n["opacity"].number() == 0; },
+        [](const ImagePtr& in, const Json& n, const Frame& fr) -> Result<ImagePtr> {
+          ImagePtr img = AssetStore::global().image(n["asset"].string());
+          if (!img) return makeError(ErrorCode::NotFound, "unknown overlay asset '" + n["asset"].string() + "'");
+          OverlayParams p;
+          p.blend = n["blend"].string(); p.fit = n["fit"].string(); p.opacity = f(n, "opacity") / 100.0f; p.scale = f(n, "scale");
+          p.offsetX = f(n, "offsetX"); p.offsetY = f(n, "offsetY"); p.flipH = n["flipH"].boolean();
+          return wrap(applyOverlay(*in, *img, p, fr));
+        });
+    d.normalize = [](const Json& p) -> Result<Json> {
+      auto r = normWithEnum(p, kOverlay, "blend", {"normal", "multiply", "screen", "overlay", "soft-light", "add", "difference", "lighten", "darken"});
+      if (!r) return r;
+      Json out = r.take();
+      std::string fit = p["fit"].isString() ? p["fit"].string() : "";
+      if (fit != "cover" && fit != "contain" && fit != "stretch") fit = "cover";
+      out.set("fit", fit).set("flipH", p["flipH"].boolean(false)).set("asset", assetId(p));
+      return out;
+    };
+    add(r, std::move(d));
+  }
+
+  add(r, simple("channel-mixer", kMixer, [](const Json& n) { return isDef(n, kMixer); },
+                [](const ImagePtr& in, const Json& n, const Frame&) {
+                  ChannelMixerParams p;
+                  const char* keys[3][3] = {{"rr", "rg", "rb"}, {"gr", "gg", "gb"}, {"br", "bg", "bb"}};
+                  for (int o = 0; o < 3; ++o) for (int i = 0; i < 3; ++i) p.m[o][i] = f(n, keys[o][i]);
+                  return wrap(applyChannelMixer(*in, p));
+                }));
+
+  {
+    OperationDef d = simple("halation", kHalation, [](const Json& n) { return n["amount"].number() == 0; },
+        [](const ImagePtr& in, const Json& n, const Frame& fr) {
+          return wrap(applyHalation(*in, {f(n, "amount"), f(n, "threshold"), f(n, "radius"), f(n, "hue"), f(n, "saturation")}, fr));
+        });
+    d.planes = [](const Json& n, int W, int H) {
+      return halationPlanes({f(n, "amount"), f(n, "threshold"), f(n, "radius"), f(n, "hue"), f(n, "saturation")}, W, H);
+    };
     add(r, std::move(d));
   }
 

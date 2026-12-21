@@ -60,6 +60,7 @@ Result<Json> normalizeLocal(const Json& p) {
       return makeError(ErrorCode::InvalidArgument, "'" + type + "' cannot be used inside a local adjustment");
     const OperationDef* def = OperationRegistry::builtin().find(type);
     if (!def) return makeError(ErrorCode::InvalidArgument, "unknown nested operation '" + type + "'");
+    if (!def->tileable) return makeError(ErrorCode::InvalidArgument, "'" + type + "' needs the whole image and cannot be used inside a local adjustment");
     auto n = def->normalize(o["parameters"]);
     if (!n) return n.error();
     if (def->isIdentity(n.value())) continue;
@@ -71,11 +72,27 @@ Result<Json> normalizeLocal(const Json& p) {
   return out;
 }
 
-Result<ImagePtr> applyLocal(const ImagePtr& in, const Json& n, const Frame& frame) {
-  ImagePtr adjusted = in;
+// The planes of the nested operations, in order: nested operation k starts at the sum of the earlier ones' counts.
+std::vector<PlaneRequest> localPlanes(const Json& n, int W, int H) {
+  std::vector<PlaneRequest> all;
   for (const Json& o : n["operations"].items()) {
     const OperationDef* def = OperationRegistry::builtin().find(o["type"].string());
-    auto r = def->apply(adjusted, o["parameters"], frame);
+    if (def && def->planes)
+      for (PlaneRequest& r : def->planes(o["parameters"], W, H)) all.push_back(r);
+  }
+  return all;
+}
+
+Result<ImagePtr> applyLocal(const ImagePtr& in, const Json& n, const Frame& frame) {
+  ImagePtr adjusted = in;
+  const Frame resolved = resolveFrame(frame, *in);
+  int planeBase = resolved.planeBase;
+  for (const Json& o : n["operations"].items()) {
+    const OperationDef* def = OperationRegistry::builtin().find(o["type"].string());
+    Frame nested = resolved;
+    nested.planeBase = planeBase;
+    if (def->planes) planeBase += static_cast<int>(def->planes(o["parameters"], resolved.fullW, resolved.fullH).size());
+    auto r = def->apply(adjusted, o["parameters"], nested);
     if (!r) return r.error();
     adjusted = r.take();
   }
@@ -129,9 +146,13 @@ void registerDetailAndLocalOps(OperationRegistry& r) {
          },
          [](const Json& n, int W, int H) { return sharpenHalo(sharpenOf(n), W, H); }});
 
-  r.add({"clarity", 1, true, [](const Json& p) { return norm(p, kClarity); }, [](const Json& n) { return isDef(n, kClarity); },
-         [](const ImagePtr& in, const Json& n, const Frame& f) { return wrap(applyClarity(*in, float(n["amount"].number()), f)); },
-         [](const Json&, int W, int H) { return clarityHalo(W, H); }});
+  {
+    OperationDef d{"clarity", 1, true, [](const Json& p) { return norm(p, kClarity); }, [](const Json& n) { return isDef(n, kClarity); },
+                   [](const ImagePtr& in, const Json& n, const Frame& f) { return wrap(applyClarity(*in, float(n["amount"].number()), f)); },
+                   [](const Json&, int W, int H) { return clarityHalo(W, H); }};
+    d.planes = [](const Json&, int W, int H) { return clarityPlanes(W, H); };
+    r.add(std::move(d));
+  }
 
   r.add({"denoise", 1, true, [](const Json& p) { return norm(p, kDenoise); }, [](const Json& n) { return isDef(n, kDenoise); },
          [](const ImagePtr& in, const Json& n, const Frame& f) {
@@ -161,17 +182,21 @@ void registerDetailAndLocalOps(OperationRegistry& r) {
     r.add(std::move(d));
   }
 
-  r.add({"local", 1, true, normalizeLocal,
-         [](const Json& n) { return n["operations"].items().empty() || n["amount"].number() == 0; }, applyLocal,
-         // The nested chain runs on the tile, so its halos add up.
-         [](const Json& n, int W, int H) {
-           int halo = 0;
-           for (const Json& o : n["operations"].items()) {
-             const OperationDef* def = OperationRegistry::builtin().find(o["type"].string());
-             if (def->halo) halo += def->halo(o["parameters"], W, H);
-           }
-           return halo;
-         }});
+  {
+    OperationDef d{"local", 1, true, normalizeLocal,
+                   [](const Json& n) { return n["operations"].items().empty() || n["amount"].number() == 0; }, applyLocal,
+                   // The nested chain runs on the tile, so its halos add up.
+                   [](const Json& n, int W, int H) {
+                     int halo = 0;
+                     for (const Json& o : n["operations"].items()) {
+                       const OperationDef* def = OperationRegistry::builtin().find(o["type"].string());
+                       if (def->halo) halo += def->halo(o["parameters"], W, H);
+                     }
+                     return halo;
+                   }};
+    d.planes = localPlanes;
+    r.add(std::move(d));
+  }
 }
 
 }  // namespace lightspot::ops

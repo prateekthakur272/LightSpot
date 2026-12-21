@@ -17,6 +17,9 @@ class ImageBackedSource : public ImageSource {
   int height() const override { return img_->height(); }
   int orientation() const override { return img_->orientation(); }
   uint64_t uid() const override { return img_->uid(); }
+  std::shared_ptr<const std::vector<uint8_t>> exif() const override { return img_->exif(); }
+  std::shared_ptr<const std::vector<uint8_t>> xmp() const override { return img_->xmp(); }
+  std::shared_ptr<const std::vector<uint8_t>> iptc() const override { return img_->iptc(); }
 
   Result<MutableImagePtr> loadRegion(const Rect& r, const Json&) const override {
     return loadRegionWorking(*img_, r);

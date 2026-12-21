@@ -49,9 +49,16 @@ class Image;
 // logically working on. Position- and scale-dependent operations (vignette, grain,
 // masks, blur radii) use it so a tile renders exactly like the same region of the
 // whole image. A default Frame means "this image is the whole image".
+struct LowPassSet;  // image/lowpass.h
+
 struct Frame {
   int x0 = 0, y0 = 0;
   int fullW = 0, fullH = 0;  // 0 = take from the image itself
+  // Whole-image low-pass planes for operations with a very large blur radius (image/lowpass.h). Supplied by the
+  // tiled exporter, which computes them once from the entire image; null means "this image is the whole image,
+  // compute them from it". An operation's k-th plane is planes[planeBase + k].
+  const LowPassSet* lowPass = nullptr;
+  int planeBase = 0;
 };
 
 using ImagePtr = std::shared_ptr<const Image>;
@@ -77,6 +84,15 @@ class Image {
   int orientation() const { return orientation_; }
   void setOrientation(int o) { orientation_ = (o >= 1 && o <= 8) ? o : 1; }
   void setColorSpace(ColorSpace cs) { colorSpace_ = cs; }
+
+  // EXIF (TIFF payload) of the file this image was decoded from; carried by the source, not by edits.
+  const std::shared_ptr<const std::vector<uint8_t>>& exif() const { return exif_; }
+  void setExif(std::shared_ptr<const std::vector<uint8_t>> e) { exif_ = std::move(e); }
+  // XMP packet (UTF-8 XML) and IPTC-NAA records of the source file, carried like the EXIF.
+  const std::shared_ptr<const std::vector<uint8_t>>& xmp() const { return xmp_; }
+  void setXmp(std::shared_ptr<const std::vector<uint8_t>> x) { xmp_ = std::move(x); }
+  const std::shared_ptr<const std::vector<uint8_t>>& iptc() const { return iptc_; }
+  void setIptc(std::shared_ptr<const std::vector<uint8_t>> i) { iptc_ = std::move(i); }
 
   uint8_t* data() { return data_.data(); }
   const uint8_t* data() const { return data_.data(); }
@@ -111,13 +127,16 @@ class Image {
   ColorSpace colorSpace_ = ColorSpace::SRGB;
   AlphaMode alpha_ = AlphaMode::Straight;
   int orientation_ = 1;
+  std::shared_ptr<const std::vector<uint8_t>> exif_, xmp_, iptc_;
   size_t stride_ = 0;
   uint64_t uid_ = 0;
   std::vector<uint8_t> data_;
 };
 
 inline Frame resolveFrame(const Frame& f, const Image& in) {
-  return f.fullW > 0 && f.fullH > 0 ? f : Frame{f.x0, f.y0, in.width(), in.height()};
+  Frame r = f;
+  if (!(f.fullW > 0 && f.fullH > 0)) { r.fullW = in.width(); r.fullH = in.height(); }
+  return r;
 }
 
 }  // namespace lightspot

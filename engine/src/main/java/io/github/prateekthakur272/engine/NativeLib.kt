@@ -48,16 +48,46 @@ class NativeLib {
     /** JSON array of every operation type with its default parameters. */
     external fun operationsJson(): String
 
-    /** [warningsOut], if non-null, receives the '\n'-separated warnings in element 0. */
+    /** A Vulkan compute device is present and usable. */
+    external fun gpuAvailable(): Boolean
+    external fun gpuDeviceName(): String
+
+    /**
+     * [warningsOut], if non-null, receives the '\n'-separated warnings in element 0. [statsOut], if it has 3
+     * elements, receives (operations executed, served from the cache, run on the GPU).
+     */
     external fun render(
         engine: Long, source: Long, editJson: String, maxDimension: Int, useCache: Boolean,
-        cancel: Long, warningsOut: Array<String?>?,
+        gpuMode: Int, cancel: Long, warningsOut: Array<String?>?, statsOut: IntArray?,
     ): Long
+
+    /** A conservative "Auto" correction as a preset JSON (flags: bit 0 tone, 1 white balance, 2 colour, 3 dehaze); merge it with [applyPreset]. */
+    external fun autoEnhanceJson(image: Long, flags: Int): String
+
+    /** `floatArrayOf(found 0|1, straighten angle in degrees, confidence 0..1)`. */
+    external fun detectHorizon(image: Long): FloatArray
+
+    /** Registers a .cube LUT; returns the asset id for the `lut` operation. */
+    external fun assetPutLut(cubeText: String): String
+
+    /** Registers an image; returns the asset id for the `overlay` operation. */
+    external fun assetPutImage(image: Long): String
+
+    external fun assetRemove(id: String): Boolean
+
+    /** Pixels of a window of the finished image at 100% (output coordinates), as an image handle. */
+    external fun renderRegion(
+        engine: Long, source: Long, editJson: String, x: Int, y: Int, width: Int, height: Int, cancel: Long,
+    ): Long
+
+    /** `intArrayOf(width, height)` of the finished full-resolution image. */
+    external fun outputSize(engine: Long, source: Long, editJson: String): IntArray
 
     /** Returns `intArrayOf(width, height)`. */
     external fun exportFile(
         engine: Long, source: Long, editJson: String, path: String, format: Int, quality: Int,
-        memoryBudgetBytes: Long, cancel: Long, progress: ProgressListener?,
+        memoryBudgetBytes: Long, maxDimension: Int, keepMetadata: Boolean, stripLocation: Boolean,
+        displayP3: Boolean, cancel: Long, progress: ProgressListener?,
     ): IntArray
 
     companion object {

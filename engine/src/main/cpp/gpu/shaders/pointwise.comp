@@ -1,0 +1,125 @@
+#version 450
+// Per-pixel operations of the editing engine on the GPU. One dispatch applies one operation to an RGBA32F image
+// (linear sRGB, straight alpha) held in a storage buffer, in place. The maths mirrors the CPU implementations in
+// filters/*.cpp; the CPU prepares every parameter and lookup table, so this file only does per-pixel arithmetic.
+//
+// Regenerate the embedded SPIR-V with gpu/shaders/build.sh after any change.
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, binding = 0) buffer Image { vec4 px[]; } img;
+layout(std430, binding = 1) readonly buffer Aux { float v[]; } aux;
+
+layout(push_constant) uniform PC {
+  uint op;
+  uint width;
+  uint height;
+  uint auxOffset;   // first float of this operation's tables in `aux`
+  float p[16];
+} pc;
+
+const float kLumaR = 0.2126, kLumaG = 0.7152, kLumaB = 0.0722;
+const int kLut = 1024;
+
+float enc(float v) {
+  if (v <= 0.0) return 0.0;
+  return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+}
+float dec(float v) {
+  v = max(v, 0.0);
+  return v <= 0.04045 ? v * (1.0 / 12.92) : pow((v + 0.055) * (1.0 / 1.055), 2.4);
+}
+float safePow(float x, float y) { return x <= 0.0 ? 0.0 : pow(x, y); }
+float luma(vec3 e) { return kLumaR * e.r + kLumaG * e.g + kLumaB * e.b; }
+
+// Linear interpolation in a 1024-entry table that starts at aux[base].
+float lut(uint base, float v) {
+  float f = clamp(v, 0.0, 1.0) * float(kLut - 1);
+  int i = min(int(f), kLut - 2);
+  float a = aux.v[base + uint(i)], b = aux.v[base + uint(i) + 1u];
+  return a + (b - a) * (f - float(i));
+}
+
+float contrastCurve(float v, float c) {
+  v = clamp(v, 0.0, 1.0);
+  return c >= 0.0 ? mix(v, smoothstep(0.0, 1.0, v), c) : 0.5 + (v - 0.5) * (1.0 + c * 0.7);
+}
+float gammaBrightness(float v, float amount) { return safePow(max(v, 0.0), pow(2.0, -amount * 0.9)); }
+
+void main() {
+  uint x = gl_GlobalInvocationID.x, y = gl_GlobalInvocationID.y;
+  if (x >= pc.width || y >= pc.height) return;
+  uint idx = y * pc.width + x;
+  vec4 c = img.px[idx];
+  vec3 p = c.rgb;
+
+  switch (pc.op) {
+    case 0u:  // exposure: p0 = linear gain
+      p *= pc.p[0];
+      break;
+
+    case 1u:  // white balance: p0..p2 = per-channel gains
+      p *= vec3(pc.p[0], pc.p[1], pc.p[2]);
+      break;
+
+    case 2u: {  // tone: table of the tone curve at aux[auxOffset]
+      vec3 e = vec3(enc(p.r), enc(p.g), enc(p.b));
+      float L = luma(e);
+      float Ln;
+      if (L >= 1.0) Ln = L + (aux.v[pc.auxOffset + uint(kLut - 1)] - 1.0);
+      else Ln = lut(pc.auxOffset, max(L, 0.0));
+      float ratio = L > 1e-6 ? Ln / L : 1.0;
+      float t = clamp(L * 10.0, 0.0, 1.0);
+      for (int i = 0; i < 3; ++i) {
+        float scaled = e[i] * ratio, shifted = e[i] + (Ln - L);
+        p[i] = dec(shifted + (scaled - shifted) * t);
+      }
+      break;
+    }
+
+    case 3u: {  // colour: p0 = saturation, p1 = vibrance (both -1..1)
+      vec3 e = vec3(enc(p.r), enc(p.g), enc(p.b));
+      float L = luma(e);
+      float mx = max(e.r, max(e.g, e.b)), mn = min(e.r, min(e.g, e.b));
+      float sat = mx > 1e-5 ? (mx - mn) / mx : 0.0;
+      float f = (1.0 + pc.p[0]) * (1.0 + pc.p[1] * (1.0 - clamp(sat, 0.0, 1.0)));
+      f = max(f, 0.0);
+      for (int i = 0; i < 3; ++i) p[i] = dec(L + (e[i] - L) * f);
+      break;
+    }
+
+    case 4u: {  // curves: four tables (master, red, green, blue) one after the other
+      for (int i = 0; i < 3; ++i) {
+        float m = lut(pc.auxOffset, enc(p[i]));
+        p[i] = dec(lut(pc.auxOffset + uint(kLut) * uint(i + 1), m));
+      }
+      break;
+    }
+
+    case 5u: {  // brightness: p0 = amount (-1..1)
+      for (int i = 0; i < 3; ++i) p[i] = dec(gammaBrightness(enc(p[i]), pc.p[0]));
+      break;
+    }
+
+    case 6u: {  // vignette: p0 stops, p1 midpoint, p2 feather, p3 roundness, p4 W, p5 H, p6 long edge, p7 corner circle, p8 x0, p9 y0
+      float W = pc.p[4], H = pc.p[5], L = pc.p[6];
+      float v = (pc.p[9] + float(y) + 0.5) / H * 2.0 - 1.0;
+      float u = (pc.p[8] + float(x) + 0.5) / W * 2.0 - 1.0;
+      float rFrame = sqrt(u * u + v * v) / 1.41421356;
+      float rCirc = sqrt((u * W / L) * (u * W / L) + (v * H / L) * (v * H / L)) / pc.p[7];
+      float r = rFrame + (rCirc - rFrame) * pc.p[3];
+      p *= exp2(pc.p[0] * smoothstep(pc.p[1], pc.p[1] + pc.p[2], r));
+      break;
+    }
+
+    case 7u: {  // black & white: p0..p2 channel mix, p3 contrast, p4 brightness, p5 toning, p6 mix with the colour original
+      vec3 e = vec3(enc(p.r), enc(p.g), enc(p.b));
+      float g = clamp(pc.p[0] * e.r + pc.p[1] * e.g + pc.p[2] * e.b, 0.0, 1.0);
+      g = contrastCurve(gammaBrightness(g, pc.p[4]), pc.p[3]);
+      vec3 bw = vec3(clamp(g * (1.0 + 0.22 * pc.p[5]), 0.0, 1.0), g, clamp(g * (1.0 - 0.35 * pc.p[5]), 0.0, 1.0));
+      vec3 o = mix(e, bw, pc.p[6]);
+      p = vec3(dec(o.r), dec(o.g), dec(o.b));
+      break;
+    }
+  }
+  img.px[idx] = vec4(p, c.a);
+}

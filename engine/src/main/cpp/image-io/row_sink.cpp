@@ -1,3 +1,5 @@
+#include "color/icc.h"
+#include "image-io/exif.h"
 #include "image-io/row_sink.h"
 
 #include <algorithm>
@@ -35,14 +37,25 @@ Status Rgba8ImageSink::rows(int y0, int n, const uint8_t* src, size_t stride) {
 namespace {
 
 // Shared temp-file handling and ordering checks.
+constexpr char kXmpHeader[] = "http://ns.adobe.com/xap/1.0/";   // the NUL terminator is part of the header
+constexpr size_t kXmpHeaderSize = sizeof(kXmpHeader);
+
 class FileSinkBase : public RowSink {
  public:
   explicit FileSinkBase(std::string path) : path_(std::move(path)), tmp_(path_ + ".part") {}
   ~FileSinkBase() override { discard(); }
 
+  void setExif(std::vector<uint8_t> tiff) override { exif_ = std::move(tiff); }
+  void setXmp(std::vector<uint8_t> x) override { xmp_ = std::move(x); }
+  void setIptc(std::vector<uint8_t> i) override { iptc_ = std::move(i); }
+  virtual bool carriesProfile() const { return true; }
+
   Status begin(int w, int h, ColorSpace cs) override {
-    if (cs != ColorSpace::SRGB)
-      return makeError(ErrorCode::UnsupportedFormat, "file export supports sRGB only (ICC embedding not implemented)");
+    if (cs != ColorSpace::SRGB && cs != ColorSpace::DisplayP3)
+      return makeError(ErrorCode::UnsupportedFormat, "file export supports sRGB and Display P3");
+    if (cs != ColorSpace::SRGB && !carriesProfile())
+      return makeError(ErrorCode::UnsupportedFormat, "this format cannot carry an ICC profile; export as sRGB");
+    space_ = cs;
     if (w <= 0 || h <= 0) return makeError(ErrorCode::InvalidArgument, "bad dimensions");
     w_ = w; h_ = h; next_ = 0;
     file_ = std::fopen(tmp_.c_str(), "wb");
@@ -88,6 +101,8 @@ class FileSinkBase : public RowSink {
   }
 
   std::string path_, tmp_;
+  std::vector<uint8_t> exif_, xmp_, iptc_;  // metadata to embed (any may be empty)
+  ColorSpace space_ = ColorSpace::SRGB;
   std::FILE* file_ = nullptr;
   int w_ = 0, h_ = 0, next_ = 0;
 };
@@ -95,6 +110,7 @@ class FileSinkBase : public RowSink {
 class PpmSink : public FileSinkBase {
  public:
   using FileSinkBase::FileSinkBase;
+  bool carriesProfile() const override { return false; }
  protected:
   Status start() override {
     std::fprintf(file_, "P6\n%d %d\n255\n", w_, h_);
@@ -129,7 +145,29 @@ class PngSink : public FileSinkBase {
     if (setjmp(png_jmpbuf(png_))) return makeError(ErrorCode::EncodeFailed, "PNG: " + msg_);
     png_init_io(png_, file_);
     png_set_IHDR(png_, info_, w_, h_, 8, PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
-    png_set_sRGB(png_, info_, PNG_sRGB_INTENT_PERCEPTUAL);
+    if (space_ == ColorSpace::SRGB) {
+      png_set_sRGB(png_, info_, PNG_sRGB_INTENT_PERCEPTUAL);
+    } else {  // Display P3: an embedded profile (an iCCP chunk and an sRGB chunk must not both be present)
+      const std::vector<uint8_t>& icc = iccProfileFor(space_);
+      png_set_iCCP(png_, info_, iccDescriptionFor(space_), PNG_COMPRESSION_TYPE_BASE, icc.data(), static_cast<png_uint_32>(icc.size()));
+    }
+#ifdef PNG_iTXt_SUPPORTED
+    if (!xmp_.empty()) {
+      const std::string text(xmp_.begin(), xmp_.end());
+      png_text t{};
+      t.compression = PNG_ITXT_COMPRESSION_NONE;
+      t.key = const_cast<char*>("XML:com.adobe.xmp");
+      t.text = const_cast<char*>(text.c_str());
+      t.text_length = 0;
+      t.itxt_length = text.size();
+      t.lang = const_cast<char*>("");
+      t.lang_key = const_cast<char*>("");
+      png_set_text(png_, info_, &t, 1);
+    }
+#endif
+#ifdef PNG_eXIf_SUPPORTED
+    if (!exif_.empty()) png_set_eXIf_1(png_, info_, static_cast<png_uint_32>(exif_.size()), exif_.data());
+#endif
     png_write_info(png_, info_);
     return Status::Ok();
   }
@@ -184,6 +222,24 @@ class JpegSink : public FileSinkBase {
     jpeg_set_defaults(&cinfo_);
     jpeg_set_quality(&cinfo_, quality_, TRUE);
     jpeg_start_compress(&cinfo_, TRUE);
+    if (space_ != ColorSpace::SRGB) {  // untagged JPEG means sRGB; anything else must carry its profile
+      const std::vector<uint8_t>& icc = iccProfileFor(space_);
+      jpeg_write_icc_profile(&cinfo_, icc.data(), static_cast<unsigned>(icc.size()));
+    }
+    if (!exif_.empty() && exif_.size() + 6 <= 65533) {  // one APP1 segment holds at most 65533 bytes
+      std::vector<uint8_t> seg = {'E', 'x', 'i', 'f', 0, 0};
+      seg.insert(seg.end(), exif_.begin(), exif_.end());
+      jpeg_write_marker(&cinfo_, JPEG_APP0 + 1, seg.data(), static_cast<unsigned>(seg.size()));
+    }
+    if (!xmp_.empty() && xmp_.size() + kXmpHeaderSize <= 65533) {
+      std::vector<uint8_t> seg(kXmpHeader, kXmpHeader + kXmpHeaderSize);
+      seg.insert(seg.end(), xmp_.begin(), xmp_.end());
+      jpeg_write_marker(&cinfo_, JPEG_APP0 + 1, seg.data(), static_cast<unsigned>(seg.size()));
+    }
+    if (!iptc_.empty()) {
+      const std::vector<uint8_t> seg = wrapIptcForJpeg(iptc_);
+      if (seg.size() <= 65533) jpeg_write_marker(&cinfo_, JPEG_APP0 + 13, seg.data(), static_cast<unsigned>(seg.size()));
+    }
     line_.resize(static_cast<size_t>(w_) * 3);
     return Status::Ok();
   }

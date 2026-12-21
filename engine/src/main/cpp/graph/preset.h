@@ -13,6 +13,9 @@ namespace lightspot {
 
 struct Preset {
   std::string name;
+  std::string brand;        // "Kodak", "Fujifilm", ... ("LightSpot" for the general looks): lets a UI group looks
+  std::string description;  // one line: what the look is modelled on
+  bool monochrome = false;  // black and white (including toned): a UI can offer these separately
   std::vector<Operation> operations;
 
   Json toJson() const;

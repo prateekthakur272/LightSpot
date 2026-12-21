@@ -196,6 +196,7 @@ const OperationRegistry& OperationRegistry::builtin() {
 
     ops::registerDetailAndLocalOps(r);
     ops::registerCreativeOps(r);
+    ops::registerLightroomOps(r);
     return r;
   }();
   return reg;

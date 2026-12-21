@@ -1,6 +1,7 @@
 #include "filters/filters.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include "base/parallel.h"
@@ -59,26 +60,31 @@ Result<MutableImagePtr> applyExposure(const Image& in, float ev) {
   return mapPixels(in, [gain](float* p) { p[0] *= gain; p[1] *= gain; p[2] *= gain; });
 }
 
-Result<MutableImagePtr> applyWhiteBalance(const Image& in, float temperatureK, float tint) {
+std::array<float, 3> whiteBalanceGains(float temperatureK, float tint) {
   const auto ref = blackbodyLinear(6500.0f);
   const auto src = blackbodyLinear(temperatureK);
-  float g[3];
+  std::array<float, 3> g;
   for (int i = 0; i < 3; ++i) g[i] = std::clamp(ref[i] / std::max(src[i], 1e-4f), 0.05f, 20.0f);
   g[1] *= std::clamp(1.0f - tint / 300.0f, 0.1f, 3.0f);
   // Keep the luminance of white constant so WB doesn't act as an exposure change.
   const float norm = kLumaR * g[0] + kLumaG * g[1] + kLumaB * g[2];
   for (float& v : g) v /= norm;
+  return g;
+}
+
+Result<MutableImagePtr> applyWhiteBalance(const Image& in, float temperatureK, float tint) {
+  const std::array<float, 3> g = whiteBalanceGains(temperatureK, tint);
   return mapPixels(in, [g](float* p) { p[0] *= g[0]; p[1] *= g[1]; p[2] *= g[2]; });
 }
 
-Result<MutableImagePtr> applyTone(const Image& in, const ToneParams& tp) {
+std::vector<float> buildToneLut(const ToneParams& tp) {
   const float c = tp.contrast / 100.0f, hl = tp.highlights / 100.0f, sh = tp.shadows / 100.0f,
               wh = tp.whites / 100.0f, bl = tp.blacks / 100.0f;
   // Tone curve on encoded luma L in [0,1], baked into a LUT. The region weights
   // are smooth bumps: shadows peak near 1/3, highlights near 2/3, blacks/whites
   // hug the extremes. Stacked sliders can make the sum locally decreasing, so
   // the table is forced monotone (a tone control must never invert tones).
-  constexpr int kN = 1024;
+  constexpr int kN = kToneLutSize;
   std::vector<float> lut(kN);
   float prev = -1e9f;
   for (int i = 0; i < kN; ++i) {
@@ -94,6 +100,12 @@ Result<MutableImagePtr> applyTone(const Image& in, const ToneParams& tp) {
     prev = std::max(prev, y);
     lut[i] = prev;
   }
+  return lut;
+}
+
+Result<MutableImagePtr> applyToneLut(const Image& in, const std::vector<float>& lut) {
+  constexpr int kN = kToneLutSize;
+  if (static_cast<int>(lut.size()) != kN) return makeError(ErrorCode::InvalidArgument, "tone table has the wrong size");
   auto curve = [&](float L) {
     if (L >= 1.0f) return L + (lut[kN - 1] - 1.0f);  // keep super-whites above the curve's top
     const float f = std::max(L, 0.0f) * (kN - 1);
@@ -114,6 +126,8 @@ Result<MutableImagePtr> applyTone(const Image& in, const ToneParams& tp) {
     }
   });
 }
+
+Result<MutableImagePtr> applyTone(const Image& in, const ToneParams& tp) { return applyToneLut(in, buildToneLut(tp)); }
 
 Result<MutableImagePtr> applyColor(const Image& in, float saturation, float vibrance) {
   const float s = saturation / 100.0f, v = vibrance / 100.0f;

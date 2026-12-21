@@ -509,6 +509,7 @@ TEST(raw_open_info_render_export) {
   if (!raw) return;
   EXPECT_EQ(raw.value()->width(), 96);
   EXPECT_EQ(raw.value()->height(), 48);
+  EXPECT(raw.value()->exif() != nullptr);   // built from the camera metadata
   auto j = raw.value()->info().toJson();
   EXPECT_EQ(j["cfa"].string(), std::string("RGGB"));
   EXPECT(j["asShotTemperature"].number() > 2000);

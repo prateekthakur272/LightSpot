@@ -17,9 +17,12 @@
 #include <type_traits>
 #include <vector>
 
+#include "analysis/analysis.h"
 #include "base/cancel.h"
 #include "color/color.h"
 #include "color/histogram.h"
+#include "gpu/gpu_filters.h"
+#include "graph/assets.h"
 #include "graph/catalogue.h"
 #include "graph/edit_document.h"
 #include "graph/preset.h"
@@ -175,7 +178,10 @@ void copyRgba8(const Image& img, uint8_t* dst, size_t stride) {
 #define JNI_FN(ret, name) \
   extern "C" JNIEXPORT ret JNICALL Java_io_github_prateekthakur272_engine_NativeLib_##name
 
-// ---- Build info, presets, catalogue -----------------------------------------------------------
+// ---- Build info, GPU, presets, catalogue
+
+JNI_FN(jboolean, gpuAvailable)(JNIEnv*, jobject) { return lightspot::gpuAvailable() ? JNI_TRUE : JNI_FALSE; }
+JNI_FN(jstring, gpuDeviceName)(JNIEnv* env, jobject) { return guarded(env, [&] { return jstr(env, lightspot::gpuDeviceName()); }); }
 
 JNI_FN(jstring, buildInfo)(JNIEnv* env, jobject) { return guarded(env, [&] { return jstr(env, buildInfoJson()); }); }
 JNI_FN(jstring, looksJson)(JNIEnv* env, jobject) { return guarded(env, [&] { return jstr(env, lightspot::looksJson()); }); }
@@ -316,16 +322,20 @@ JNI_FN(jlongArray, imageHistogram)(JNIEnv* env, jobject, jlong h) {
 // Returns the rendered image handle. A non-null `warningsOut` array receives the '\n'-separated
 // warnings (or null) in element 0.
 JNI_FN(jlong, render)
-(JNIEnv* env, jobject, jlong engine, jlong source, jstring editJson, jint maxDimension, jboolean useCache, jlong cancel,
- jobjectArray warningsOut) {
+(JNIEnv* env, jobject, jlong engine, jlong source, jstring editJson, jint maxDimension, jboolean useCache, jint gpuMode, jlong cancel, jobjectArray warningsOut, jintArray statsOut) {
   return guarded(env, [&] {
     require(maxDimension >= 0, "maxDimension must be >= 0");
     EditDocument doc = parseDocument(env, editJson);
     RenderOptions opt;
     opt.maxDimension = maxDimension;
     opt.useCache = useCache != JNI_FALSE;
+    opt.gpu = gpuMode == 2 ? RenderOptions::Gpu::Always : gpuMode == 1 ? RenderOptions::Gpu::Auto : RenderOptions::Gpu::Off;
     if (cancel) opt.cancel = *from<CancellationToken>(cancel);
     RenderResult r = must(renderer(engine).render(asset(source).source, doc, opt));
+    if (statsOut && env->GetArrayLength(statsOut) >= 3) {   // executed, from cache, on the GPU
+      const jint st[3] = {r.operationsExecuted, r.operationsFromCache, r.gpuOperations};
+      env->SetIntArrayRegion(statsOut, 0, 3, st);
+    }
     if (warningsOut && env->GetArrayLength(warningsOut) > 0) {
       std::string joined;
       for (const std::string& w : r.warnings) joined += (joined.empty() ? "" : "\n") + w;
@@ -338,16 +348,21 @@ JNI_FN(jlong, render)
 }
 
 // Tiled full-resolution export straight to a file (written via "<path>.part", renamed on success).
-// Returns intArrayOf(width, height). `progress` (nullable) is called on this thread with 0..1.
+// `maxDimension` > 0 limits the longest output edge (0 = full resolution). Returns intArrayOf(width, height). `progress` (nullable) is called on this thread with 0..1.
 JNI_FN(jintArray, exportFile)
 (JNIEnv* env, jobject, jlong engine, jlong source, jstring editJson, jstring path, jint format, jint quality,
- jlong memoryBudgetBytes, jlong cancel, jobject progress) {
+ jlong memoryBudgetBytes, jint maxDimension, jboolean keepMetadata, jboolean stripLocation, jboolean displayP3,
+ jlong cancel, jobject progress) {
   return guarded(env, [&] {
-    require(memoryBudgetBytes >= 0, "memoryBudgetBytes must be >= 0");
+    require(memoryBudgetBytes >= 0 && maxDimension >= 0, "memoryBudgetBytes and maxDimension must be >= 0");
     EditDocument doc = parseDocument(env, editJson);
     auto sink = must(createFileSink(str(env, path, "path is null"), formatOf(format), quality));
     ExportOptions opt;
     if (memoryBudgetBytes) opt.memoryBudgetBytes = static_cast<size_t>(memoryBudgetBytes);
+    opt.maxDimension = maxDimension;
+    opt.keepMetadata = keepMetadata != JNI_FALSE;
+    opt.stripLocation = stripLocation != JNI_FALSE;
+    if (displayP3) opt.outputSpace = ColorSpace::DisplayP3;
     if (cancel) opt.cancel = *from<CancellationToken>(cancel);
     if (progress) {
       jclass lc = env->GetObjectClass(progress);
@@ -364,6 +379,70 @@ JNI_FN(jintArray, exportFile)
     jintArray out = env->NewIntArray(2);
     if (!out) throw JavaPending{};
     env->SetIntArrayRegion(out, 0, 2, dims);
+    return out;
+  });
+}
+
+// 100% pixels of a window of the finished image (output coordinates). Returns an image handle.
+JNI_FN(jlong, renderRegion)
+(JNIEnv* env, jobject, jlong engine, jlong source, jstring editJson, jint x, jint y, jint w, jint h, jlong cancel) {
+  return guarded(env, [&] {
+    EditDocument doc = parseDocument(env, editJson);
+    CancellationToken token;
+    if (cancel) token = *from<CancellationToken>(cancel);
+    return handle(Asset::ofImage(must(renderer(engine).renderRegion(asset(source).source, doc, Rect{x, y, w, h}, token))));
+  });
+}
+
+// Size of the finished full-resolution image: intArrayOf(width, height).
+JNI_FN(jintArray, outputSize)(JNIEnv* env, jobject, jlong engine, jlong source, jstring editJson) {
+  return guarded(env, [&] {
+    EditDocument doc = parseDocument(env, editJson);
+    auto size = must(renderer(engine).outputSize(asset(source).source, doc));
+    const jint dims[2] = {size.first, size.second};
+    jintArray out = env->NewIntArray(2);
+    if (!out) throw JavaPending{};
+    env->SetIntArrayRegion(out, 0, 2, dims);
+    return out;
+  });
+}
+
+// ---- Assets (LUTs, overlay images) --------------------------------------------------------------
+
+// Registers a .cube LUT (text); returns its asset id for the "lut" operation.
+JNI_FN(jstring, assetPutLut)(JNIEnv* env, jobject, jstring cubeText) {
+  return guarded(env, [&] { return jstr(env, must(AssetStore::global().putLut(str(env, cubeText, "cubeText is null")))); });
+}
+
+// Registers an image (e.g. a texture or a second photo); returns its asset id for the "overlay" operation.
+JNI_FN(jstring, assetPutImage)(JNIEnv* env, jobject, jlong image) {
+  return guarded(env, [&] { return jstr(env, must(AssetStore::global().putImage(pixelsOf(asset(image))))); });
+}
+
+JNI_FN(jboolean, assetRemove)(JNIEnv* env, jobject, jstring id) {
+  return guarded(env, [&] { return static_cast<jboolean>(AssetStore::global().remove(str(env, id, "id is null"))); });
+}
+
+// ---- Analysis ---------------------------------------------------------------------------------
+
+// A conservative "Auto" correction as a preset (JSON); merge it with applyPreset.
+// `flags`: bit 0 tone, 1 white balance, 2 colour, 3 dehaze (Kotlin AutoAdjust).
+JNI_FN(jstring, autoEnhanceJson)(JNIEnv* env, jobject, jlong image, jint flags) {
+  return guarded(env, [&] {
+    AutoOptions opt;
+    opt.tone = (flags & 1) != 0; opt.whiteBalance = (flags & 2) != 0; opt.color = (flags & 4) != 0; opt.dehaze = (flags & 8) != 0;
+    return jstr(env, must(suggestAutoEnhance(pixelsOf(asset(image)), opt)).toJson().dump());
+  });
+}
+
+// floatArrayOf(found 0|1, straightenAngleDegrees, confidence).
+JNI_FN(jfloatArray, detectHorizon)(JNIEnv* env, jobject, jlong image) {
+  return guarded(env, [&] {
+    const HorizonResult r = must(detectHorizon(pixelsOf(asset(image))));
+    const jfloat v[3] = {r.found ? 1.0f : 0.0f, r.angleDegrees, r.confidence};
+    jfloatArray out = env->NewFloatArray(3);
+    if (!out) throw JavaPending{};
+    env->SetFloatArrayRegion(out, 0, 3, v);
     return out;
   });
 }

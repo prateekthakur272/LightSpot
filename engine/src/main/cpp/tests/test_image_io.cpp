@@ -103,3 +103,44 @@ TEST(jpeg_roundtrip_and_exif_orientation) {
   // Truncated EXIF must not read out of bounds.
   for (size_t n = 2; n < 60; ++n) readJpegExifOrientation(withExifOrientation(enc, 6, true).data(), n);
 }
+
+// ---- found with real files
+
+#include "test_image_files.h"
+
+TEST(sixteen_bit_pngs_without_colour_information_are_read_as_srgb) {
+  if (!isFormatSupported(ImageFormat::Png)) return;
+  // libpng's simplified API takes such samples for linear light and brightens them (83 became 153); every other reader
+  // takes them as sRGB. 0x5555 / 0x8080 / 0xC0C0 are 85 / 128 / 192 in 8 bits.
+  auto img = decodeImage(kPng16Untagged, sizeof kPng16Untagged);
+  EXPECT(img.ok());
+  if (!img) return;
+  const uint8_t* p = img.value()->row<uint8_t>(1) + 4;
+  EXPECT(std::abs(int(p[0]) - 85) <= 1); EXPECT(std::abs(int(p[1]) - 128) <= 1); EXPECT(std::abs(int(p[2]) - 192) <= 1);
+  EXPECT_EQ(int(p[3]), 255);
+  auto gray = decodeImage(kPng16GrayUntagged, sizeof kPng16GrayUntagged);
+  EXPECT(gray.ok());
+  if (gray) { const uint8_t* g = gray.value()->row<uint8_t>(2); EXPECT(std::abs(int(g[0]) - 85) <= 1); EXPECT_EQ(int(g[0]), int(g[1])); EXPECT_EQ(int(g[1]), int(g[2])); }
+  // With an sRGB chunk libpng's own conversion is right and is still used.
+  auto tagged = decodeImage(kPng16Srgb, sizeof kPng16Srgb);
+  EXPECT(tagged.ok());
+  if (tagged) { const uint8_t* t = tagged.value()->row<uint8_t>(1) + 4; EXPECT(std::abs(int(t[0]) - 85) <= 2); EXPECT(std::abs(int(t[2]) - 192) <= 2); }
+}
+
+TEST(cmyk_jpegs_decode_to_rgb) {
+  if (!isFormatSupported(ImageFormat::Jpeg)) return;
+  struct Case { const unsigned char* data; size_t size; int r, g, b; const char* name; };
+  const Case cases[] = {{kCmykJpegWhite, sizeof kCmykJpegWhite, 255, 255, 255, "white"}, {kCmykJpegCyan, sizeof kCmykJpegCyan, 0, 255, 255, "cyan"},
+                        {kCmykJpegBlack, sizeof kCmykJpegBlack, 0, 0, 0, "black"},
+                        // C 0, M 50%, Y 100%, K 25%: R = 255 * 0.75, G = 255 * 0.5 * 0.75, B = 0
+                        {kCmykJpegMid, sizeof kCmykJpegMid, 191, 96, 0, "mixed"}};
+  for (const Case& c : cases) {
+    auto img = decodeImage(c.data, c.size);
+    EXPECT(img.ok());
+    if (!img) { std::printf("    %s: %s\n", c.name, img.error().message.c_str()); continue; }
+    const uint8_t* p = img.value()->row<uint8_t>(4) + 16;
+    if (std::abs(int(p[0]) - c.r) > 4 || std::abs(int(p[1]) - c.g) > 4 || std::abs(int(p[2]) - c.b) > 4)
+      std::printf("    %s: got (%d,%d,%d), want (%d,%d,%d)\n", c.name, p[0], p[1], p[2], c.r, c.g, c.b);
+    EXPECT(std::abs(int(p[0]) - c.r) <= 4 && std::abs(int(p[1]) - c.g) <= 4 && std::abs(int(p[2]) - c.b) <= 4);
+  }
+}

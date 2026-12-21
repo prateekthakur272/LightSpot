@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 #include <string>
 
 #include "image/image.h"
@@ -16,6 +17,11 @@ namespace lightspot {
 class RowSink {
  public:
   virtual ~RowSink() = default;
+  // EXIF (TIFF payload) to embed; call before begin(). Formats without EXIF support ignore it.
+  virtual void setExif(std::vector<uint8_t> /*tiffPayload*/) {}
+  // XMP packet / IPTC-NAA records to embed (JPEG: both; PNG: XMP only); call before begin().
+  virtual void setXmp(std::vector<uint8_t> /*packet*/) {}
+  virtual void setIptc(std::vector<uint8_t> /*records*/) {}
   virtual Status begin(int width, int height, ColorSpace space) = 0;
   // `n` rows starting at row y0, RGBA8 encoded for the space given to begin().
   virtual Status rows(int y0, int n, const uint8_t* rgba8, size_t strideBytes) = 0;

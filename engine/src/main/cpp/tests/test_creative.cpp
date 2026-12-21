@@ -245,3 +245,61 @@ TEST(creative_effects_are_deterministic) {
   }
   EXPECT(meanAbsDiff(*run("grunge", R"({"texture":70,"seed":1})", src), *run("grunge", R"({"texture":70,"seed":2})", src)) > 1e-3);
 }
+
+TEST(halation_glows_around_bright_areas_in_the_chosen_colour) {
+  // A bright patch on a dark ground: the glow appears beside it, tinted, and not far away.
+  ImagePtr src = makeWorking(400, 300, [](int x, int y, float* p) {
+    const bool bright = std::fabs(x - 200) < 20 && std::fabs(y - 150) < 20;
+    p[0] = p[1] = p[2] = bright ? 0.95f : 0.03f;
+  });
+  EXPECT(OperationRegistry::builtin().find("halation")->isIdentity(OperationRegistry::builtin().find("halation")->normalize(Json::object()).take()));
+  ImagePtr out = run("halation", R"({"amount":100,"threshold":60,"radius":50,"hue":8,"saturation":90})", src);
+  const float* beside = px(*out, 232, 150);     // just outside the patch
+  const float* far = px(*out, 20, 20);
+  EXPECT(beside[0] > 0.03f + 0.005f);            // glow
+  EXPECT(beside[0] > beside[2] * 1.5f);          // red/orange, not white
+  EXPECT_NEAR(far[0], 0.03, 0.003);              // nothing far away
+  EXPECT(px(*out, 200, 150)[0] < px(*src, 200, 150)[0] + 0.6f);   // the glow is subtle even on the source
+  EXPECT(px(*out, 200, 150)[0] >= px(*src, 200, 150)[0]);
+  // A dim picture below the threshold has no halation; a higher threshold means less glow; a bigger radius reaches further.
+  ImagePtr dim = solid(200, 150, 0.1f, 0.1f, 0.1f);
+  EXPECT(meanAbsDiff(*run("halation", R"({"amount":100,"threshold":80})", dim), *dim) < 1e-6);
+  EXPECT(px(*run("halation", R"({"amount":100,"threshold":90})", src), 232, 150)[0] < beside[0]);
+  EXPECT(px(*run("halation", R"({"amount":100,"threshold":60,"radius":100})", src), 280, 150)[0] > px(*run("halation", R"({"amount":100,"threshold":60,"radius":10})", src), 280, 150)[0]);
+  // The hue picks the glow colour.
+  const float* blue = px(*run("halation", R"({"amount":100,"threshold":60,"hue":220,"saturation":100})", src), 232, 150);
+  EXPECT(blue[2] > blue[0]);
+}
+
+TEST(channel_mixer_mixes_channels_in_encoded_space) {
+  const OperationDef* d = OperationRegistry::builtin().find("channel-mixer");
+  EXPECT(d->isIdentity(d->normalize(Json::object()).take()));
+  ImagePtr c = solid(4, 4, 0.5f, 0.2f, 0.1f);
+  // Swapping red and green.
+  ImagePtr swapped = run("channel-mixer", R"({"rr":0,"rg":100,"gr":100,"gg":0})", c);
+  EXPECT_NEAR(px(*swapped, 1, 1)[0], 0.2, 1e-4); EXPECT_NEAR(px(*swapped, 1, 1)[1], 0.5, 1e-4); EXPECT_NEAR(px(*swapped, 1, 1)[2], 0.1, 1e-4);
+  // A monochrome mix: all three outputs the same weighted sum of the encoded inputs.
+  ImagePtr mono = run("channel-mixer", R"({"rr":30,"rg":59,"rb":11,"gr":30,"gg":59,"gb":11,"br":30,"bg":59,"bb":11})", c);
+  EXPECT_NEAR(px(*mono, 0, 0)[0], px(*mono, 0, 0)[1], 1e-5); EXPECT_NEAR(px(*mono, 0, 0)[1], px(*mono, 0, 0)[2], 1e-5);
+  EXPECT_NEAR(linearToSrgb(px(*mono, 0, 0)[0]), 0.30 * linearToSrgb(0.5f) + 0.59 * linearToSrgb(0.2f) + 0.11 * linearToSrgb(0.1f), 1e-4);
+  // Negative weights are allowed and the result never goes below zero.
+  ImagePtr neg = run("channel-mixer", R"({"rr":-100})", c);
+  EXPECT(px(*neg, 0, 0)[0] >= 0.0f);
+}
+
+TEST(black_white_mix_blends_back_to_the_colour_original) {
+  const OperationDef* d = OperationRegistry::builtin().find("black-white");
+  EXPECT(!d->isIdentity(d->normalize(Json::object()).take()));                 // the default is still fully black and white
+  EXPECT(d->isIdentity(d->normalize(J("{\"mix\":0}")).take()));
+  ImagePtr c = solid(4, 4, 0.6f, 0.2f, 0.1f);
+  auto chroma = [](const float* p) { return std::max({p[0], p[1], p[2]}) - std::min({p[0], p[1], p[2]}); };
+  ImagePtr full = run("black-white", "{}", c), half = run("black-white", R"({"mix":50})", c), none = run("black-white", R"({"mix":0})", c);
+  EXPECT(chroma(px(*full, 1, 1)) < 1e-5);
+  EXPECT_NEAR(px(*none, 1, 1)[0], 0.6, 1e-5);
+  EXPECT(chroma(px(*half, 1, 1)) > 0.01f && chroma(px(*half, 1, 1)) < chroma(px(*c, 1, 1)));
+  // In a preset, the strength fades the look from colour (0) to black and white (1).
+  auto preset = Preset::parse(R"({"name":"bw","operations":[{"type":"black-white","parameters":{"contrast":20}}]})").take();
+  EXPECT_NEAR(applyPreset(EditDocument{}, preset, 0.0f).take().operations[0].params["mix"].number(), 0.0, 1e-6);
+  EXPECT_NEAR(applyPreset(EditDocument{}, preset, 0.4f).take().operations[0].params["mix"].number(), 40.0, 1e-6);
+  EXPECT_NEAR(applyPreset(EditDocument{}, preset, 1.0f).take().operations[0].params["mix"].number(), 100.0, 1e-6);
+}

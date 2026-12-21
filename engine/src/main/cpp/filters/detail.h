@@ -4,8 +4,10 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include "image/image.h"
+#include "image/lowpass.h"
 
 namespace lightspot {
 
@@ -21,7 +23,8 @@ int sharpenHalo(const SharpenParams& p, int fullW, int fullH);
 
 // Large-radius local contrast on midtones. amount -100..100.
 Result<MutableImagePtr> applyClarity(const Image& in, float amount, const Frame& frame = {});
-int clarityHalo(int fullW, int fullH);
+int clarityHalo(int fullW, int fullH);  // 0: the blur comes from a whole-image plane
+std::vector<PlaneRequest> clarityPlanes(int fullW, int fullH);
 
 // Edge-preserving noise reduction. luminance and color 0..100.
 Result<MutableImagePtr> applyDenoise(const Image& in, float luminance, float color, const Frame& frame = {});

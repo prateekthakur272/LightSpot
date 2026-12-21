@@ -74,3 +74,26 @@ TEST(preset_json_roundtrip_and_render) {
   EXPECT(out.ok());
   EXPECT_EQ(out.value().operationsExecuted, 4);
 }
+
+TEST(preset_strength_keeps_hue_angles_and_interpolates_amounts) {
+  // Half of "teal" must be a weaker teal, not yellow-green: the hue is a direction, only the saturation is an amount.
+  auto preset = Preset::parse(R"({"name":"t","operations":[{"type":"color-grading","parameters":{"shadowsHue":200,"shadowsSat":60,"highlightsHue":35,"highlightsSat":40,"blending":80}},
+                                {"type":"grain","parameters":{"amount":40,"seed":17}}]})").take();
+  for (float a : {1.0f, 0.5f, 0.25f}) {
+    auto d = applyPreset(EditDocument{}, preset, a).take();
+    EXPECT_EQ(d.operations[0].params["shadowsHue"].number(), 200.0);
+    EXPECT_EQ(d.operations[0].params["highlightsHue"].number(), 35.0);
+    EXPECT_NEAR(d.operations[0].params["shadowsSat"].number(), 60.0 * a, 1e-9);
+    EXPECT_EQ(d.operations[1].params["seed"].number(), 17.0);                     // a seed is not an amount either
+    EXPECT_NEAR(d.operations[1].params["amount"].number(), 40.0 * a, 1e-9);
+  }
+  // blending (50 by default) moves between its default and the preset value like any amount.
+  EXPECT_NEAR(applyPreset(EditDocument{}, preset, 0.5f).take().operations[0].params["blending"].number(), 50 + 30 * 0.5, 1e-9);
+  // Brand, description and the monochrome flag survive a JSON round trip.
+  auto meta = Preset::parse(R"({"name":"X","brand":"Acme","description":"inspired by","monochrome":true,"operations":[]})").take();
+  EXPECT_EQ(meta.brand, std::string("Acme"));
+  EXPECT(meta.monochrome);
+  auto back = Preset::fromJson(meta.toJson()).take();
+  EXPECT_EQ(back.description, std::string("inspired by"));
+  EXPECT(back.monochrome);
+}

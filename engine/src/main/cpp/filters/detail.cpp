@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 #include "base/parallel.h"
@@ -80,7 +81,10 @@ inline float noise2(int x, int y, uint32_t seed) { return (hash2(x, y, seed) >> 
 int sharpenHalo(const SharpenParams& p, int W, int H) {
   return gaussianBlurHalo(sharpenSigma(p, static_cast<float>(std::max(W, H))));
 }
-int clarityHalo(int W, int H) { return gaussianBlurHalo(claritySigma(static_cast<float>(std::max(W, H)))); }
+int clarityHalo(int, int) { return 0; }  // the low-frequency layer comes as a whole-image plane
+std::vector<PlaneRequest> clarityPlanes(int W, int H) {
+  return {{PlaneSource::Luma, claritySigma(static_cast<float>(std::max(W, H)))}};
+}
 int denoiseHalo(float luminance, float color, int W, int H) {
   const float le = static_cast<float>(std::max(W, H));
   int halo = luminance > 0 ? gaussianBlurHalo(denoiseLumaSigma(le)) : 0;
@@ -107,14 +111,15 @@ Result<MutableImagePtr> applySharpen(const Image& in, const SharpenParams& sp, c
 Result<MutableImagePtr> applyClarity(const Image& in, float amount, const Frame& fr) {
   if (Status s = requireWorking(in); !s) return s.error();
   const Frame frame = resolveFrame(fr, in);
-  const int w = in.width(), h = in.height();
-  std::vector<float> L = lumaPlane(in), B = L;
-  gaussianBlurPlane(B, w, h, claritySigma(longEdge(frame)));
+  const int w = in.width();
+  std::vector<float> L = lumaPlane(in);
+  std::optional<LowPassPlane> own;
+  const LowPassPlane& low = acquirePlane(frame, 0, in, clarityPlanes(frame.fullW, frame.fullH)[0], own);
   const float k = amount / 100.0f * 0.8f;
   return addEncodedDelta(in, [&](int x, int y, float*) {
     const size_t i = static_cast<size_t>(y) * w + x;
     const float mid = 1.0f - std::pow(2.0f * std::clamp(L[i], 0.0f, 1.0f) - 1.0f, 2.0f);  // midtone weight
-    return k * (L[i] - B[i]) * mid;
+    return k * (L[i] - low.at(frame.x0 + x, frame.y0 + y, 0)) * mid;
   });
 }
 

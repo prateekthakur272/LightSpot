@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "base/json.h"
 #include "image/image.h"
@@ -22,6 +23,11 @@ class ImageSource {
   virtual int height() const = 0;
   // EXIF orientation (1..8) the renderer must still apply.
   virtual int orientation() const { return 1; }
+  // EXIF (TIFF payload) of the original file, if known; exported with the result unless disabled.
+  virtual std::shared_ptr<const std::vector<uint8_t>> exif() const { return nullptr; }
+  // XMP packet and IPTC-NAA records of the original file, if any.
+  virtual std::shared_ptr<const std::vector<uint8_t>> xmp() const { return nullptr; }
+  virtual std::shared_ptr<const std::vector<uint8_t>> iptc() const { return nullptr; }
   // Process-unique identity, part of render-cache keys.
   virtual uint64_t uid() const = 0;
   // RAW sources take `develop` parameters (the "raw-develop" operation); raster sources ignore them.

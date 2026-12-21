@@ -1,4 +1,5 @@
 #include "graph/renderer.h"
+#include "gpu/gpu_filters.h"
 
 #include <algorithm>
 #include <cmath>
@@ -104,8 +105,29 @@ Result<RenderResult> Renderer::render(const SourcePtr& source, const EditDocumen
     if (opt.useCache) cache_.put(baseKey, cur);
   }
 
+  bool gpuReported = false;
   for (size_t i = start; i < steps.size(); ++i) {
     if (opt.cancel.cancelled()) return makeError(ErrorCode::Cancelled, "render cancelled");
+    if (opt.gpu != RenderOptions::Gpu::Off && gpuSupports(steps[i].def->type)) {
+      size_t j = i;
+      while (j < steps.size() && gpuSupports(steps[j].def->type)) ++j;   // the run of GPU-capable nodes starting here
+      std::vector<std::string> types;
+      for (size_t k = i; k < j; ++k) types.push_back(steps[k].def->type);
+      if (opt.gpu == RenderOptions::Gpu::Always ? gpuAvailable() : (gpuAvailable() && gpuWorthIt(types))) {
+        std::vector<GpuStep> run;
+        for (size_t k = i; k < j; ++k) run.push_back({steps[k].def->type, steps[k].params, Frame{}});
+        auto onGpu = gpuRun(cur, run);
+        if (onGpu) {
+          cur = onGpu.take();
+          result.operationsExecuted += static_cast<int>(j - i);
+          result.gpuOperations += static_cast<int>(j - i);
+          if (opt.useCache) cache_.put(steps[j - 1].key, cur);   // intermediate nodes of the run are not materialized
+          i = j - 1;
+          continue;
+        }
+        if (!gpuReported) { result.warnings.push_back("GPU skipped, rendered on the CPU: " + onGpu.error().message); gpuReported = true; }
+      }
+    }
     auto next = steps[i].def->apply(cur, steps[i].params, Frame{});
     if (!next) return makeError(next.error().code, "operation '" + steps[i].op->id + "': " + next.error().message);
     cur = next.take();

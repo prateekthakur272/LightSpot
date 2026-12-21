@@ -26,6 +26,7 @@
 
 #include "base/json.h"
 #include "image/image.h"
+#include "image/lowpass.h"
 #include "image/rect.h"
 
 namespace lightspot {
@@ -53,6 +54,16 @@ struct OperationDef {
   // of transforming pixels: the renderer feeds its normalized parameters to
   // ImageSource::load*() and never calls apply().
   bool sourceOp = false;
+  // Whole-image low-pass planes the operation reads (image/lowpass.h), in the order apply() asks for them.
+  // An operation that lists planes needs no halo for them: tiled rendering supplies the planes through the Frame.
+  std::function<std::vector<PlaneRequest>(const Json& normalized, int fullW, int fullH)> planes;  // optional
+  // Parameters that applyPreset() must not interpolate towards their default at partial strength because their value is a
+  // direction, not an amount (a hue angle: half of "teal" is not "yellow-green"). They keep the preset's value; the
+  // strength still acts through the parameters that are amounts (the saturation of that hue).
+  std::function<bool(const std::string& key)> presetHolds;  // optional
+  // A different "no effect" value for a parameter when a preset is interpolated, if the operation's default is not the
+  // neutral one: black-white defaults to mix 100 (fully monochrome) but a preset at strength 0 must keep the colour.
+  std::function<std::optional<double>(const std::string& key)> presetNeutral;  // optional
 };
 
 // Operations tied to one image's geometry or content: they cannot be part of a preset or nested

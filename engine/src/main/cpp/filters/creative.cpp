@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 #include "base/parallel.h"
 #include "color/color.h"
@@ -144,19 +145,22 @@ int fullLong(int W, int H) { return std::max(W, H); }
 Result<MutableImagePtr> applyAmbiance(const Image& in, float amount, const Frame& fr) {
   if (Status s = requireWorking(in); !s) return s.error();
   const Frame frame = resolveFrame(fr, in);
-  const int w = in.width(), h = in.height();
-  std::vector<float> L = lumaPlane(in), B = L;
-  gaussianBlurPlane(B, w, h, ambianceSigma(longEdge(frame)));
+  const int w = in.width();
+  std::vector<float> L = lumaPlane(in);
+  std::optional<LowPassPlane> own;
+  const LowPassPlane& low = acquirePlane(frame, 0, in, ambiancePlanes(frame.fullW, frame.fullH)[0], own);
   const float k = amount / 100.0f;
   return mapEncoded(in, [&](int x, int y, float* e) {
     const size_t i = static_cast<size_t>(y) * w + x;
-    const float shadowW = 1.0f - smoothstep(0.0f, 0.7f, B[i]);
-    const float d = k * (0.8f * (L[i] - B[i]) + 0.12f * shadowW * std::fabs(k) + (k > 0 ? 0.06f : -0.06f) * shadowW);
+    const float B = low.at(frame.x0 + x, frame.y0 + y, 0);
+    const float shadowW = 1.0f - smoothstep(0.0f, 0.7f, B);
+    const float d = k * (0.8f * (L[i] - B) + 0.12f * shadowW * std::fabs(k) + (k > 0 ? 0.06f : -0.06f) * shadowW);
     for (int c = 0; c < 3; ++c) e[c] += d;
     setSaturation(e, 1.0f + k * 0.45f * (0.4f + shadowW));
   });
 }
-int ambianceHalo(int W, int H) { return gaussianBlurHalo(ambianceSigma(static_cast<float>(fullLong(W, H)))); }
+int ambianceHalo(int, int) { return 0; }
+std::vector<PlaneRequest> ambiancePlanes(int W, int H) { return {{PlaneSource::Luma, ambianceSigma(static_cast<float>(fullLong(W, H)))}}; }
 
 Result<MutableImagePtr> applyStructure(const Image& in, float amount, const Frame& fr) {
   if (Status s = requireWorking(in); !s) return s.error();
@@ -189,15 +193,19 @@ Mix mixFor(const std::string& f) {
 }
 }  // namespace
 
+std::array<float, 3> blackWhiteMix(const std::string& filter) {
+  const Mix m = mixFor(filter);
+  return {m.r, m.g, m.b};
+}
+
 Result<MutableImagePtr> applyBlackWhite(const Image& in, const BlackWhiteParams& p) {
   const Mix m = mixFor(p.filter);
-  const float con = p.contrast / 100.0f, br = p.brightness / 100.0f, t = p.toning / 100.0f;
+  const float con = p.contrast / 100.0f, br = p.brightness / 100.0f, t = p.toning / 100.0f, k = std::clamp(p.mix / 100.0f, 0.0f, 1.0f);
   return mapEncoded(in, [&](int, int, float* e) {
     float g = std::clamp(m.r * e[0] + m.g * e[1] + m.b * e[2], 0.0f, 1.0f);
     g = contrastCurve(gammaBrightness(g, br), con);
-    e[0] = std::clamp(g * (1 + 0.22f * t), 0.0f, 1.0f);
-    e[1] = g;
-    e[2] = std::clamp(g * (1 - 0.35f * t), 0.0f, 1.0f);
+    const float bw[3] = {std::clamp(g * (1 + 0.22f * t), 0.0f, 1.0f), g, std::clamp(g * (1 - 0.35f * t), 0.0f, 1.0f)};
+    for (int c = 0; c < 3; ++c) e[c] = lerp(e[c], bw[c], k);
   });
 }
 
@@ -230,13 +238,12 @@ Result<MutableImagePtr> applyNoir(const Image& in, const NoirParams& p, const Fr
 Result<MutableImagePtr> applyGlamourGlow(const Image& in, const GlamourParams& p, const Frame& fr) {
   if (Status s = requireWorking(in); !s) return s.error();
   const Frame frame = resolveFrame(fr, in);
-  auto pl = channelPlanes(in, glowSigma(longEdge(frame)));
-  const int w = in.width();
+  std::optional<LowPassPlane> own;
+  const LowPassPlane& low = acquirePlane(frame, 0, in, glamourPlanes(frame.fullW, frame.fullH)[0], own);
   const float glow = p.glow / 100.0f * 0.85f, sat = 1.0f + p.saturation / 100.0f, warm = p.warmth / 100.0f;
   auto out = mapEncoded(in, [&](int x, int y, float* e) {
-    const size_t i = static_cast<size_t>(y) * w + x;
     for (int c = 0; c < 3; ++c) {
-      const float b = std::clamp(pl[c][i], 0.0f, 1.0f);
+      const float b = std::clamp(low.at(frame.x0 + x, frame.y0 + y, c), 0.0f, 1.0f);
       const float screen = 1.0f - (1.0f - std::clamp(e[c], 0.0f, 1.0f)) * (1.0f - b);
       e[c] = lerp(e[c], screen, glow);
     }
@@ -246,58 +253,67 @@ Result<MutableImagePtr> applyGlamourGlow(const Image& in, const GlamourParams& p
   });
   return out;
 }
-int glamourHalo(int W, int H) { return gaussianBlurHalo(glowSigma(static_cast<float>(fullLong(W, H)))); }
+int glamourHalo(int, int) { return 0; }
+std::vector<PlaneRequest> glamourPlanes(int W, int H) { return {{PlaneSource::Rgb, glowSigma(static_cast<float>(fullLong(W, H)))}}; }
 
 Result<MutableImagePtr> applyTonalContrast(const Image& in, const TonalContrastParams& p, const Frame& fr) {
   if (Status s = requireWorking(in); !s) return s.error();
   const Frame frame = resolveFrame(fr, in);
   const int w = in.width();
-  std::vector<float> L = lumaPlane(in), B = L;
-  gaussianBlurPlane(B, w, in.height(), tonalSigma(longEdge(frame)));
+  std::vector<float> L = lumaPlane(in);
+  std::optional<LowPassPlane> own;
+  const LowPassPlane& low = acquirePlane(frame, 0, in, tonalContrastPlanes(frame.fullW, frame.fullH)[0], own);
   const float kh = p.high / 100.0f * 1.6f, km = p.mid / 100.0f * 1.6f, kl = p.low / 100.0f * 1.6f;
   return mapEncoded(in, [&](int x, int y, float* e) {
     const size_t i = static_cast<size_t>(y) * w + x;
-    const float wh = smoothstep(0.5f, 0.95f, B[i]), wl = 1.0f - smoothstep(0.05f, 0.5f, B[i]);
+    const float B = low.at(frame.x0 + x, frame.y0 + y, 0);
+    const float wh = smoothstep(0.5f, 0.95f, B), wl = 1.0f - smoothstep(0.05f, 0.5f, B);
     const float wm = std::max(0.0f, 1.0f - wh - wl);
-    const float d = (L[i] - B[i]) * (kh * wh + km * wm + kl * wl);
+    const float d = (L[i] - B) * (kh * wh + km * wm + kl * wl);
     for (int c = 0; c < 3; ++c) e[c] += d;
   });
 }
-int tonalContrastHalo(int W, int H) { return gaussianBlurHalo(tonalSigma(static_cast<float>(fullLong(W, H)))); }
+int tonalContrastHalo(int, int) { return 0; }
+std::vector<PlaneRequest> tonalContrastPlanes(int W, int H) { return {{PlaneSource::Luma, tonalSigma(static_cast<float>(fullLong(W, H)))}}; }
 
 Result<MutableImagePtr> applyHdrScape(const Image& in, const HdrParams& p, const Frame& fr) {
   if (Status s = requireWorking(in); !s) return s.error();
   const Frame frame = resolveFrame(fr, in);
   const int w = in.width(), h = in.height();
-  std::vector<float> L = lumaPlane(in), B1 = L, B2 = L;
-  gaussianBlurPlane(B1, w, h, hdrSigma1(longEdge(frame)));
-  gaussianBlurPlane(B2, w, h, hdrSigma2(longEdge(frame)));
+  std::vector<float> L = lumaPlane(in), B1 = L;
+  gaussianBlurPlane(B1, w, h, hdrSigma1(longEdge(frame)));   // fine scale: local, needs a small margin
+  std::optional<LowPassPlane> own;
+  const LowPassPlane& low2 = acquirePlane(frame, 0, in, hdrPlanes(frame.fullW, frame.fullH)[0], own);   // coarse scale: plane
   const float k = p.strength / 100.0f, sh = p.shadows / 100.0f, sat = 1.0f + p.saturation / 100.0f;
   return mapEncoded(in, [&](int x, int y, float* e) {
     const size_t i = static_cast<size_t>(y) * w + x;
-    const float lift = (1.0f - smoothstep(0.0f, 0.6f, B2[i])) * sh * 0.22f;
-    const float d = k * (0.9f * (L[i] - B1[i]) + 1.1f * (L[i] - B2[i]) * 0.6f) + lift;
+    const float B2 = low2.at(frame.x0 + x, frame.y0 + y, 0);
+    const float lift = (1.0f - smoothstep(0.0f, 0.6f, B2)) * sh * 0.22f;
+    const float d = k * (0.9f * (L[i] - B1[i]) + 1.1f * (L[i] - B2) * 0.6f) + lift;
     for (int c = 0; c < 3; ++c) e[c] += d;
     setSaturation(e, sat * (1.0f + k * 0.25f));
   });
 }
-int hdrHalo(int W, int H) { return gaussianBlurHalo(hdrSigma2(static_cast<float>(fullLong(W, H)))); }
+int hdrHalo(int W, int H) { return gaussianBlurHalo(hdrSigma1(static_cast<float>(fullLong(W, H)))); }
+std::vector<PlaneRequest> hdrPlanes(int W, int H) { return {{PlaneSource::Luma, hdrSigma2(static_cast<float>(fullLong(W, H)))}}; }
 
 Result<MutableImagePtr> applyDrama(const Image& in, const DramaParams& p, const Frame& fr) {
   if (Status s = requireWorking(in); !s) return s.error();
   const Frame frame = resolveFrame(fr, in);
   const int w = in.width();
-  std::vector<float> L = lumaPlane(in), B = L;
-  gaussianBlurPlane(B, w, in.height(), dramaSigma(longEdge(frame)));
+  std::vector<float> L = lumaPlane(in);
+  std::optional<LowPassPlane> own;
+  const LowPassPlane& low = acquirePlane(frame, 0, in, dramaPlanes(frame.fullW, frame.fullH)[0], own);
   const float k = p.amount / 100.0f, sat = 1.0f + p.saturation / 100.0f;
   return mapEncoded(in, [&](int x, int y, float* e) {
     const size_t i = static_cast<size_t>(y) * w + x;
-    const float d = k * 1.3f * (L[i] - B[i]);
+    const float d = k * 1.3f * (L[i] - low.at(frame.x0 + x, frame.y0 + y, 0));
     for (int c = 0; c < 3; ++c) e[c] = contrastCurve(e[c] + d, k * 0.45f);
     setSaturation(e, sat * (1.0f - 0.3f * k));
   });
 }
-int dramaHalo(int W, int H) { return gaussianBlurHalo(dramaSigma(static_cast<float>(fullLong(W, H)))); }
+int dramaHalo(int, int) { return 0; }
+std::vector<PlaneRequest> dramaPlanes(int W, int H) { return {{PlaneSource::Luma, dramaSigma(static_cast<float>(fullLong(W, H)))}}; }
 
 // ---------------------------------------------------------------------------------------------
 // Lens blur
@@ -306,9 +322,11 @@ Result<MutableImagePtr> applyLensBlur(const Image& in, const LensBlurParams& p, 
   if (Status s = requireWorking(in); !s) return s.error();
   const Frame frame = resolveFrame(fr, in);
   const float le = longEdge(frame);
-  auto b1 = channelPlanes(in, lensSigma1(p, le));
-  auto b2 = channelPlanes(in, lensSigma2(p, le));
-  const int w = in.width();
+  (void)le;
+  std::optional<LowPassPlane> own1, own2;
+  const auto req = lensBlurPlanes(p, frame.fullW, frame.fullH);
+  const LowPassPlane& b1 = acquirePlane(frame, 0, in, req[0], own1);
+  const LowPassPlane& b2 = acquirePlane(frame, 1, in, req[1], own2);
   const float ca = std::cos(p.angle * 3.14159265f / 180.0f), sa = std::sin(p.angle * 3.14159265f / 180.0f);
   const float soft = 0.08f + p.transition / 100.0f * 0.9f;
   const float rx = std::max(p.rx, 1e-3f), ry = std::max(p.ry, 1e-3f);
@@ -319,17 +337,19 @@ Result<MutableImagePtr> applyLensBlur(const Image& in, const LensBlurParams& p, 
     const float u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
     const float d = p.linear ? std::fabs(v) / rx : std::sqrt((u / rx) * (u / rx) + (v / ry) * (v / ry));
     const float m = smoothstep(1.0f - soft * 0.5f, 1.0f + soft, d);  // 0 = sharp, 1 = fully blurred
-    const size_t i = static_cast<size_t>(y) * w + x;
     const float t = m * 2.0f;
     for (int c = 0; c < 3; ++c) {
       const float o = e[c];
-      e[c] = t < 1.0f ? lerp(o, b1[c][i], t) : lerp(b1[c][i], b2[c][i], t - 1.0f);
+      const float s1 = b1.at(frame.x0 + x, frame.y0 + y, c);
+      e[c] = t < 1.0f ? lerp(o, s1, t) : lerp(s1, b2.at(frame.x0 + x, frame.y0 + y, c), t - 1.0f);
       e[c] *= 1.0f - vig * m;
     }
   });
 }
-int lensBlurHalo(const LensBlurParams& p, int W, int H) {
-  return gaussianBlurHalo(lensSigma2(p, static_cast<float>(fullLong(W, H))));
+int lensBlurHalo(const LensBlurParams&, int, int) { return 0; }
+std::vector<PlaneRequest> lensBlurPlanes(const LensBlurParams& p, int W, int H) {
+  const float le = static_cast<float>(fullLong(W, H));
+  return {{PlaneSource::Rgb, lensSigma1(p, le)}, {PlaneSource::Rgb, lensSigma2(p, le)}};
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -417,6 +437,64 @@ Result<MutableImagePtr> applyRetrolux(const Image& in, const RetroluxParams& p, 
   });
   if (!base || p.grain <= 0) return base;
   return applyGrain(*base.value(), {p.grain, 25, p.seed}, fr);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Channel mixer
+
+Result<MutableImagePtr> applyChannelMixer(const Image& in, const ChannelMixerParams& p) {
+  float m[3][3];
+  for (int o = 0; o < 3; ++o) for (int i = 0; i < 3; ++i) m[o][i] = p.m[o][i] / 100.0f;
+  return mapEncoded(in, [&](int, int, float* e) {
+    const float r = e[0], g = e[1], b = e[2];
+    for (int o = 0; o < 3; ++o) e[o] = std::max(0.0f, m[o][0] * r + m[o][1] * g + m[o][2] * b);
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Halation
+
+std::vector<PlaneRequest> halationPlanes(const HalationParams& p, int W, int H) {
+  const float le = static_cast<float>(fullLong(W, H));
+  return {{PlaneSource::Highlight, (0.004f + 0.03f * p.radius / 100.0f) * le, p.threshold / 100.0f}};
+}
+int halationHalo(const HalationParams&, int, int) { return 0; }
+
+Result<MutableImagePtr> applyHalation(const Image& in, const HalationParams& p, const Frame& fr) {
+  if (Status s = requireWorking(in); !s) return s.error();
+  const Frame frame = resolveFrame(fr, in);
+  std::optional<LowPassPlane> own;
+  const LowPassPlane& glow = acquirePlane(frame, 0, in, halationPlanes(p, frame.fullW, frame.fullH)[0], own);
+  // The glow colour: a saturated hue, in linear light.
+  const float h = std::fmod(p.hue, 360.0f) / 60.0f;
+  const int hi = static_cast<int>(h) % 6;
+  const float f = h - std::floor(h), s = p.saturation / 100.0f;
+  float c[3];
+  switch (hi) {
+    case 0: c[0] = 1; c[1] = f; c[2] = 0; break;
+    case 1: c[0] = 1 - f; c[1] = 1; c[2] = 0; break;
+    case 2: c[0] = 0; c[1] = 1; c[2] = f; break;
+    case 3: c[0] = 0; c[1] = 1 - f; c[2] = 1; break;
+    case 4: c[0] = f; c[1] = 0; c[2] = 1; break;
+    default: c[0] = 1; c[1] = 0; c[2] = 1 - f; break;
+  }
+  float tint[3];
+  for (int k = 0; k < 3; ++k) tint[k] = dec(1.0f + (c[k] - 1.0f) * s);
+  const float k = p.amount / 100.0f * 0.45f;
+  auto outR = in.clone();
+  if (!outR) return outR;
+  MutableImagePtr out = outR.take();
+  parallelRows(in.height(), [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y) {
+      float* q = out->row<float>(y);
+      for (int x = 0; x < in.width(); ++x, q += 4) {
+        const float g = glow.at(frame.x0 + x, frame.y0 + y, 0) * k;
+        if (g <= 0.0f) continue;
+        for (int ch = 0; ch < 3; ++ch) q[ch] += g * tint[ch];
+      }
+    }
+  });
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -522,12 +600,21 @@ Result<MutableImagePtr> applyPerspective(const Image& in, float vertical, float 
   if (Status s = requireWorking(in); !s) return s.error();
   const int W = in.width(), H = in.height();
   const float hw = W * 0.5f, hh = H * 0.5f;
-  const Persp P = makePersp(vertical, horizontal, rotate, static_cast<float>(std::max(W, H)) * 1.1f);
+  const Persp P0 = makePersp(vertical, horizontal, rotate, static_cast<float>(std::max(W, H)) * 1.1f);
+  // Rotating the view moves the middle of the picture (by f * tan(angle) for a pitch). A perspective correction should
+  // keep the picture where it is, so shift the mapping until the centre maps to the centre again.
+  float cx0 = 0, cy0 = 0;
+  if (!P0.map(0, 0, cx0, cy0)) return makeError(ErrorCode::InvalidArgument, "perspective angle is too large");
+  auto mapShifted = [&](float ox, float oy, float& sx, float& sy) {
+    if (!P0.map(ox, oy, sx, sy)) return false;
+    sx -= cx0; sy -= cy0;
+    return true;
+  };
   auto fits = [&](float zoom) {  // do the output corners (zoomed out by `zoom`) land inside the source?
     for (int sx = -1; sx <= 1; sx += 2)
       for (int sy = -1; sy <= 1; sy += 2) {
         float mx, my;
-        if (!P.map(sx * hw / zoom, sy * hh / zoom, mx, my)) return false;
+        if (!mapShifted(sx * hw / zoom, sy * hh / zoom, mx, my)) return false;
         if (std::fabs(mx) > hw || std::fabs(my) > hh) return false;
       }
     return true;
@@ -548,7 +635,7 @@ Result<MutableImagePtr> applyPerspective(const Image& in, float vertical, float 
       float* d = out->row<float>(y);
       for (int x = 0; x < W; ++x, d += 4) {
         float sx, sy;
-        if (!P.map((x + 0.5f - hw) / zoom, (y + 0.5f - hh) / zoom, sx, sy)) { d[0] = d[1] = d[2] = 0; d[3] = 1; continue; }
+        if (!mapShifted((x + 0.5f - hw) / zoom, (y + 0.5f - hh) / zoom, sx, sy)) { d[0] = d[1] = d[2] = 0; d[3] = 1; continue; }
         sampleBilinear(in, sx + hw, sy + hh, d);
       }
     }

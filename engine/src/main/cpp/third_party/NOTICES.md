@@ -16,8 +16,28 @@
   LGPL provided recipients can relink: keep the object files or sources available, and ship this notice.
 * GPL demosaic packs and the RawSpeed/DNG SDK glue are deliberately **not** included.
 
-## Libraries found on the host, not vendored
+## libpng 1.6.47
 
-libpng, libjpeg(-turbo) and zlib are linked when CMake finds them (PNG/JPEG codecs, and LibRaw's lossy/deflate DNG
-support). They are not in the NDK; ship them under `third_party/` with their notices before distributing an Android
-build that needs PNG/JPEG export.
+* Upstream: https://github.com/pnggroup/libpng (archive `libpng-1.6.47.tar.gz`)
+  SHA-256 `084115c62fe023e3d88cd78764a4d8e89763985ee4b4a085825f7a00d85eafbb`
+* Licence: libpng licence (permissive); text in `libpng/LICENSE`.
+* Copy in tree: the core `png*.c` / `png*.h` and `pnglibconf.h.prebuilt`. Removed: tests, build scripts, the
+  platform-specific `arm/` `intel/` ... optimizations (the portable C code is used).
+* Build: `cmake/libpng.cmake` (needs zlib, which the NDK provides). Modifications: none.
+
+## libjpeg-turbo 3.1.0
+
+* Upstream: https://github.com/libjpeg-turbo/libjpeg-turbo (release `3.1.0`)
+  SHA-256 `9564c72b1dfd1d6fe6274c5f95a8d989b59854575d4bbee44ade7bc17aa9bc93`
+* Licences: IJG, Modified (3-clause) BSD and zlib; texts in `libjpeg-turbo/LICENSE.md` and `README.ijg`.
+  The binary distribution must reproduce the IJG notice ("this software is based in part on the work of the
+  Independent JPEG Group").
+* Copy in tree: `src/` (library only), `simd/arm` (NEON, used on arm64), `cmakescripts`, `CMakeLists.txt` (not used).
+  Removed: tests, docs, Java, fuzzers, TurboJPEG, x86/MIPS/PowerPC SIMD.
+* Build: `cmake/libjpeg.cmake` (upstream's CMake refuses `add_subdirectory`, so the source lists are mirrored).
+  NEON on arm64-v8a, plain C elsewhere. Modifications: none.
+
+## Used from the host when vendoring is off
+
+On a desktop host `LIGHTSPOT_VENDOR_CODECS=AUTO` prefers system libpng/libjpeg/zlib and falls back to the copies
+above; Android always uses the copies above (zlib comes from the NDK).

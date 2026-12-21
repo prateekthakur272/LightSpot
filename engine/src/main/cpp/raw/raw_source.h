@@ -35,6 +35,8 @@ class RawSource : public ImageSource {
  public:
   bool isRaw() const override { return true; }
   virtual const RawInfo& info() const = 0;
+  // EXIF built from info(): camera, lens, exposure, date.
+  std::shared_ptr<const std::vector<uint8_t>> exif() const override;
 };
 
 // Builds sources from already-decoded data. Public so the develop pipeline can be

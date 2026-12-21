@@ -1,5 +1,7 @@
 #include "graph/looks.h"
 
+#include "graph/camera_looks.h"
+
 namespace lightspot {
 
 namespace {
@@ -48,6 +50,26 @@ const char* kLooks[] = {
     R"({"name":"Grainy Film","operations":[
       {"type":"grainy-film","parameters":{"grain":55,"size":35,"fade":25,"contrast":15}}]})",
     R"({"name":"Grunge","operations":[{"type":"grunge","parameters":{"texture":55,"contrast":30,"saturation":-25}}]})",
+    R"({"name":"Teal & Orange","operations":[
+      {"type":"color-grading","parameters":{"shadowsHue":195,"shadowsSat":45,"highlightsHue":35,"highlightsSat":55,"midtonesHue":30,"midtonesSat":10,"blending":60}},
+      {"type":"tone","parameters":{"contrast":20}},{"type":"color","parameters":{"vibrance":15}}]})",
+    R"({"name":"Cinematic","operations":[
+      {"type":"color-grading","parameters":{"shadowsHue":215,"shadowsSat":35,"shadowsLum":-10,"highlightsHue":45,"highlightsSat":30,"balance":-10}},
+      {"type":"parametric-curve","parameters":{"shadows":-25,"highlights":-10,"lights":15}},{"type":"texture","parameters":{"amount":15}},
+      {"type":"vignette","parameters":{"amount":-25}}]})",
+    R"({"name":"Bleach Bypass","operations":[
+      {"type":"color","parameters":{"saturation":-45}},{"type":"tone","parameters":{"contrast":45,"blacks":-20}},
+      {"type":"texture","parameters":{"amount":30}},{"type":"grain","parameters":{"amount":20,"size":35}}]})",
+    R"({"name":"Clear Sky","operations":[
+      {"type":"dehaze","parameters":{"amount":35}},{"type":"color","parameters":{"vibrance":25}},
+      {"type":"hsl","parameters":{"blueSat":25,"aquaSat":15,"blueLum":-15}},{"type":"detail","parameters":{"amount":40,"radius":1,"detail":30,"masking":25}}]})",
+    R"({"name":"Soft Skin","operations":[
+      {"type":"texture","parameters":{"amount":-35}},{"type":"glamour-glow","parameters":{"glow":20,"warmth":10}},
+      {"type":"tone","parameters":{"highlights":-15,"shadows":10}},{"type":"calibration","parameters":{"redSat":-10}}]})",
+    R"({"name":"Matte Film","operations":[
+      {"type":"parametric-curve","parameters":{"shadows":35,"darks":15,"highlights":-15}},
+      {"type":"color-grading","parameters":{"shadowsHue":190,"shadowsSat":25,"highlightsHue":50,"highlightsSat":20,"globalSat":0}},
+      {"type":"color","parameters":{"saturation":-12}},{"type":"grain","parameters":{"amount":25,"size":30}}]})",
 };
 
 }  // namespace
@@ -55,10 +77,15 @@ const char* kLooks[] = {
 const std::vector<Preset>& builtinLooks() {
   static const std::vector<Preset> looks = [] {
     std::vector<Preset> v;
-    for (const char* text : kLooks) {
+    auto add = [&](const char* text) {
       auto p = Preset::parse(text);
-      if (p) v.push_back(p.take());
-    }
+      if (!p) return;
+      Preset preset = p.take();
+      if (preset.brand.empty()) preset.brand = "LightSpot";
+      v.push_back(std::move(preset));
+    };
+    for (const char* text : kLooks) add(text);
+    for (size_t i = 0; i < kCameraLookCount; ++i) add(kCameraLooks[i]);
     return v;
   }();
   return looks;

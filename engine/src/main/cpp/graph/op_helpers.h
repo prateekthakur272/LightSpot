@@ -46,5 +46,7 @@ inline Result<ImagePtr> wrap(Result<MutableImagePtr> r) {
 void registerDetailAndLocalOps(OperationRegistry& r);
 // Registered in builtin_ops_creative.cpp (Snapseed-style tools).
 void registerCreativeOps(OperationRegistry& r);
+// Registered in builtin_ops_lightroom.cpp (Lightroom-style develop tools).
+void registerLightroomOps(OperationRegistry& r);
 
 }  // namespace lightspot::ops
