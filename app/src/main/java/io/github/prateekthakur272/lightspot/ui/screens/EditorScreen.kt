@@ -137,6 +137,14 @@ fun EditorScreen(
             showExportSheet = false
         }
     }
+
+    // Auto-dismiss info and export-complete banners after 3 seconds; errors stay until tapped.
+    androidx.compose.runtime.LaunchedEffect(state.infoMessage, state.exportStatus) {
+        if ((state.infoMessage != null || state.exportStatus != null) && state.errorMessage == null) {
+            kotlinx.coroutines.delay(3000)
+            onDismissMessage()
+        }
+    }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
@@ -264,38 +272,49 @@ fun EditorScreen(
                 }
             }
 
-            // Action cluster
-            IconButton(onClick = onUndo, enabled = state.canUndo, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    AppIcons.Undo,
-                    contentDescription = "Undo",
-                    tint = if (state.canUndo) DarkroomTextPrimary else DarkroomTextTertiary.copy(alpha = 0.35f),
-                    modifier = Modifier.size(20.dp),
-                )
+            // Grouped Undo / Redo capsule (matching desktop pro toolbar)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(DarkroomBackground)
+                    .border(1.dp, DarkroomBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onUndo, enabled = state.canUndo, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        AppIcons.Undo,
+                        contentDescription = "Undo",
+                        tint = if (state.canUndo) DarkroomTextPrimary else DarkroomTextTertiary.copy(alpha = 0.35f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Box(modifier = Modifier.width(1.dp).height(16.dp).background(DarkroomBorder.copy(alpha = 0.5f)))
+                IconButton(onClick = onRedo, enabled = state.canRedo, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        AppIcons.Redo,
+                        contentDescription = "Redo",
+                        tint = if (state.canRedo) DarkroomTextPrimary else DarkroomTextTertiary.copy(alpha = 0.35f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
-            IconButton(onClick = onRedo, enabled = state.canRedo, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    AppIcons.Redo,
-                    contentDescription = "Redo",
-                    tint = if (state.canRedo) DarkroomTextPrimary else DarkroomTextTertiary.copy(alpha = 0.35f),
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            IconButton(onClick = onToggleHistogram, modifier = Modifier.size(40.dp)) {
+            Spacer(Modifier.width(4.dp))
+            IconButton(onClick = onToggleHistogram, modifier = Modifier.size(38.dp)) {
                 Icon(
                     AppIcons.Histogram,
                     contentDescription = "Histogram",
                     tint = if (state.showHistogram) DarkroomAccent else DarkroomTextSecondary,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(42.dp)) {
-                IconButton(onClick = { showStackSheet = true }, modifier = Modifier.size(40.dp)) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = { showStackSheet = true }, modifier = Modifier.size(38.dp)) {
                     Icon(
                         AppIcons.Layers,
                         contentDescription = "Edit stack",
                         tint = if (editCount > 0) DarkroomAccent else DarkroomTextSecondary,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 if (editCount > 0) {
@@ -342,8 +361,12 @@ fun EditorScreen(
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onDoubleTap = {
-                            zoomScale = 1f
-                            panOffset = Offset.Zero
+                            if (zoomScale > 1.05f) {
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            } else {
+                                zoomScale = 2.5f
+                            }
                         },
                         onLongPress = { showOriginal = true },
                         onPress = {
@@ -768,32 +791,39 @@ private fun ToolTile(
 ) {
     Column(
         modifier = Modifier
-            .width(74.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .width(72.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    highlighted -> DarkroomAccent.copy(alpha = 0.14f)
+                    active -> DarkroomSurfaceElevated
+                    else -> Color.Transparent
+                },
+            )
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 9.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(50.dp)
-                .clip(RoundedCornerShape(15.dp))
+                .size(42.dp)
+                .clip(RoundedCornerShape(11.dp))
                 .background(
                     when {
                         highlighted -> DarkroomAccent
-                        active -> DarkroomAccent.copy(alpha = 0.18f)
-                        else -> DarkroomSurfaceElevated
+                        active -> DarkroomAccent.copy(alpha = 0.14f)
+                        else -> DarkroomBackground
                     },
                 )
                 .border(
                     width = 1.dp,
                     color = when {
                         highlighted -> DarkroomAccent
-                        active -> DarkroomAccent.copy(alpha = 0.9f)
-                        else -> DarkroomBorder
+                        active -> DarkroomAccent.copy(alpha = 0.65f)
+                        else -> DarkroomBorder.copy(alpha = 0.65f)
                     },
-                    shape = RoundedCornerShape(15.dp),
+                    shape = RoundedCornerShape(11.dp),
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -805,28 +835,26 @@ private fun ToolTile(
                     active -> DarkroomAccent
                     else -> DarkroomTextPrimary
                 },
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
             )
-            if (active && !highlighted) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(5.dp)
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(DarkroomAccent),
-                )
-            }
         }
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = label,
             color = if (active || highlighted) DarkroomTextPrimary else DarkroomTextSecondary,
-            fontSize = 11.sp,
+            fontSize = 10.sp,
             fontWeight = if (active || highlighted) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .width(16.dp)
+                .height(2.dp)
+                .clip(RoundedCornerShape(1.dp))
+                .background(if (active && !highlighted) DarkroomAccent else Color.Transparent),
         )
     }
 }

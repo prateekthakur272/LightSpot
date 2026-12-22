@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -91,20 +92,13 @@ fun EditStackSheet(
     val currentOnMove by rememberUpdatedState(onMove)
 
     val content: @Composable () -> Unit = {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (useDialog) {
-                        Modifier.padding(20.dp)
-                    } else {
-                        Modifier.padding(start = 18.dp, end = 18.dp, bottom = 26.dp)
-                    },
-                ),
-        ) {
-            // Header
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Header strip
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (useDialog) DarkroomBackground.copy(alpha = 0.55f) else DarkroomSurface)
+                    .padding(horizontal = 20.dp, vertical = if (useDialog) 15.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -113,46 +107,49 @@ fun EditStackSheet(
                     tint = DarkroomAccent,
                     modifier = Modifier.size(18.dp),
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Layers",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = DarkroomTextPrimary,
-                )
-                Spacer(Modifier.width(8.dp))
-                if (nodes.isNotEmpty()) {
+                Spacer(Modifier.width(9.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Layers",
+                            fontSize = if (useDialog) 16.sp else 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DarkroomTextPrimary,
+                        )
+                        if (nodes.isNotEmpty()) {
+                            Text(
+                                text = "$activeCount/${nodes.size} active",
+                                color = DarkroomAccent,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(DarkroomAccent.copy(alpha = 0.14f))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                     Text(
-                        text = "$activeCount/${nodes.size} active",
-                        color = DarkroomAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(DarkroomAccent.copy(alpha = 0.14f))
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        text = if (nodes.isEmpty()) "Non-destructive stack" else "Tap to edit • drag ≡ to reorder",
+                        color = DarkroomTextTertiary,
+                        fontSize = 10.5.sp,
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                if (nodes.isNotEmpty()) {
-                    TextButton(onClick = onResetAll) {
-                        Text("Reset All", color = DarkroomDanger, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                if (useDialog) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                        Icon(AppIcons.Close, contentDescription = "Close", tint = DarkroomTextSecondary, modifier = Modifier.size(16.dp))
                     }
                 }
             }
-            Text(
-                text = if (nodes.isEmpty()) "Non-destructive stack" else "Tap to edit • drag handle to reorder",
-                color = DarkroomTextTertiary,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
-            )
+            if (useDialog) HorizontalDivider(color = DarkroomBorder, thickness = 1.dp)
 
             // Stack list with drag-to-reorder and Original base layer
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 380.dp)
-                    .verticalScroll(rememberScrollState(), enabled = draggedId == null),
+                    .verticalScroll(rememberScrollState(), enabled = draggedId == null)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
             ) {
                 if (displayNodes.isEmpty()) {
                     Box(
@@ -308,19 +305,61 @@ fun EditStackSheet(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            Button(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = DarkroomSurfaceElevated,
-                    contentColor = DarkroomTextPrimary,
-                ),
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Text("Done", fontWeight = FontWeight.Medium)
+            // Footer bar
+            if (useDialog) {
+                HorizontalDivider(color = DarkroomBorder, thickness = 1.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(DarkroomBackground.copy(alpha = 0.4f))
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (nodes.isNotEmpty()) {
+                        TextButton(onClick = onResetAll) {
+                            Text("Reset All", color = DarkroomDanger, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DarkroomAccent,
+                            contentColor = DarkroomBackground,
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(36.dp),
+                    ) {
+                        Text("Done", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                if (nodes.isNotEmpty()) {
+                    TextButton(
+                        onClick = onResetAll,
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .padding(end = 14.dp),
+                    ) {
+                        Text("Reset All", color = DarkroomDanger, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 26.dp)
+                        .height(44.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DarkroomSurfaceElevated,
+                        contentColor = DarkroomTextPrimary,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Done", fontWeight = FontWeight.Medium)
+                }
             }
         }
     }

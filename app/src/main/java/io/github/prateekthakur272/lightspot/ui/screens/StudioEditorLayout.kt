@@ -57,6 +57,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -163,7 +171,32 @@ fun StudioEditorLayout(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(StudioMatte),
+            .background(StudioMatte)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val mod = event.isCtrlPressed || event.isMetaPressed
+                when {
+                    mod && event.key == Key.Z && event.isShiftPressed -> {
+                        if (state.canRedo) onRedo(); true
+                    }
+                    mod && event.key == Key.Z -> {
+                        if (state.canUndo) onUndo(); true
+                    }
+                    mod && event.key == Key.Y -> {
+                        if (state.canRedo) onRedo(); true
+                    }
+                    mod && event.key == Key.E -> {
+                        onOpenExport(); true
+                    }
+                    event.key == Key.Backslash -> {
+                        showOriginal = !showOriginal; true
+                    }
+                    event.key == Key.Zero && !mod -> {
+                        zoomScale = 1f; panOffset = Offset.Zero; true
+                    }
+                    else -> false
+                }
+            },
     ) {
         // Professional workstation top bar (expanded metadata & grouped controls on Desktop)
         Row(
@@ -405,132 +438,190 @@ fun StudioEditorLayout(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            // PANEL 1: Large Matte Photo Viewport
-            Box(
+            // PANEL 1: Large Matte Photo Viewport + Desktop Bottom Status Strip
+            Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-                    .background(StudioMatte)
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val nextScale = (zoomScale * zoom).coerceIn(1f, 5f)
-                            zoomScale = nextScale
-                            panOffset = if (nextScale <= 1.01f) {
-                                Offset.Zero
-                            } else {
-                                Offset(
-                                    x = (panOffset.x + pan.x).coerceIn(-1200f, 1200f),
-                                    y = (panOffset.y + pan.y).coerceIn(-1200f, 1200f),
-                                )
+                    .fillMaxHeight(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .background(StudioMatte)
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (zoomScale * zoom).coerceIn(1f, 5f)
+                                zoomScale = nextScale
+                                panOffset = if (nextScale <= 1.01f) {
+                                    Offset.Zero
+                                } else {
+                                    Offset(
+                                        x = (panOffset.x + pan.x).coerceIn(-1200f, 1200f),
+                                        y = (panOffset.y + pan.y).coerceIn(-1200f, 1200f),
+                                    )
+                                }
                             }
                         }
-                    }
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                zoomScale = 1f
-                                panOffset = Offset.Zero
-                            },
-                            onLongPress = { showOriginal = true },
-                            onPress = {
-                                tryAwaitRelease()
-                                showOriginal = false
-                            },
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (zoomScale > 1.05f) {
+                                        zoomScale = 1f
+                                        panOffset = Offset.Zero
+                                    } else {
+                                        zoomScale = 2.5f
+                                    }
+                                },
+                                onLongPress = { showOriginal = true },
+                                onPress = {
+                                    tryAwaitRelease()
+                                    showOriginal = false
+                                },
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val activeBitmap = if (showOriginal) state.originalBitmap else state.previewBitmap
+                    if (activeBitmap != null && !activeBitmap.isRecycled) {
+                        Image(
+                            bitmap = activeBitmap.asImageBitmap(),
+                            contentDescription = "Photo preview",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(26.dp)
+                                .graphicsLayer {
+                                    scaleX = zoomScale
+                                    scaleY = zoomScale
+                                    translationX = panOffset.x
+                                    translationY = panOffset.y
+                                },
                         )
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                val activeBitmap = if (showOriginal) state.originalBitmap else state.previewBitmap
-                if (activeBitmap != null && !activeBitmap.isRecycled) {
-                    Image(
-                        bitmap = activeBitmap.asImageBitmap(),
-                        contentDescription = "Photo preview",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp)
-                            .graphicsLayer {
-                                scaleX = zoomScale
-                                scaleY = zoomScale
-                                translationX = panOffset.x
-                                translationY = panOffset.y
-                            },
-                    )
-                } else if (state.isLoading) {
-                    CircularProgressIndicator(color = DarkroomAccent)
+                    } else if (state.isLoading) {
+                        CircularProgressIndicator(color = DarkroomAccent)
+                    }
+
+                    if (showOriginal) {
+                        Text(
+                            text = "BEFORE",
+                            color = DarkroomBackground,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 16.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(DarkroomAccent)
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    if (zoomScale > 1.05f) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(16.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .border(1.dp, DarkroomBorder, RoundedCornerShape(20.dp))
+                                .clickable {
+                                    zoomScale = 1f
+                                    panOffset = Offset.Zero
+                                }
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                String.format("%.1f×", zoomScale),
+                                color = DarkroomAccent,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text("Reset", color = DarkroomTextSecondary, fontSize = 10.sp)
+                        }
+                    }
+
+                    if (state.isRendering) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(16.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .padding(6.dp),
+                        ) {
+                            CircularProgressIndicator(color = DarkroomAccent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                        }
+                    }
+
+                    val banner = state.errorMessage ?: state.exportStatus ?: state.infoMessage
+                    if (banner != null) {
+                        Text(
+                            text = banner,
+                            color = DarkroomTextPrimary,
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 16.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (state.errorMessage != null) Color(0xDD5A2222) else Color.Black.copy(alpha = 0.86f))
+                                .border(1.dp, DarkroomBorder, RoundedCornerShape(8.dp))
+                                .clickable { onDismissMessage() }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
                 }
 
-                if (showOriginal) {
-                    Text(
-                        text = "BEFORE",
-                        color = DarkroomBackground,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.4.sp,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 16.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(DarkroomAccent)
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
-                }
-
-                if (zoomScale > 1.05f) {
+                // Sleek bottom status / shortcut strip (Desktop)
+                if (isDesktop) {
+                    HorizontalDivider(color = DarkroomBorder, thickness = 1.dp)
                     Row(
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(16.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color.Black.copy(alpha = 0.72f))
-                            .border(1.dp, DarkroomBorder, RoundedCornerShape(20.dp))
-                            .clickable {
-                                zoomScale = 1f
-                                panOffset = Offset.Zero
-                            }
-                            .padding(horizontal = 11.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .background(DarkroomSurface)
+                            .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (zoomScale > 1.05f) String.format("ZOOM %.1f×", zoomScale) else "FIT",
+                                color = if (zoomScale > 1.05f) DarkroomAccent else DarkroomTextTertiary,
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clickable {
+                                    if (zoomScale > 1.05f) {
+                                        zoomScale = 1f
+                                        panOffset = Offset.Zero
+                                    } else {
+                                        zoomScale = 2.5f
+                                    }
+                                },
+                            )
+                            val activeColorSpace = if (state.project?.isRaw == true) "LINEAR RAW • 32F" else "LINEAR sRGB • 32F"
+                            Text(
+                                text = activeColorSpace,
+                                color = DarkroomTextTertiary,
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
                         Text(
-                            String.format("%.1f×", zoomScale),
-                            color = DarkroomAccent,
-                            fontSize = 11.sp,
+                            text = "⌘Z Undo  •  \\ Compare  •  0 Fit  •  ⌘E Export",
+                            color = DarkroomTextTertiary,
+                            fontSize = 9.5.sp,
                             fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
                         )
-                        Text("Reset", color = DarkroomTextSecondary, fontSize = 10.sp)
                     }
-                }
-
-                if (state.isRendering) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(16.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .padding(6.dp),
-                    ) {
-                        CircularProgressIndicator(color = DarkroomAccent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                    }
-                }
-
-                val banner = state.errorMessage ?: state.exportStatus ?: state.infoMessage
-                if (banner != null) {
-                    Text(
-                        text = banner,
-                        color = DarkroomTextPrimary,
-                        fontSize = 12.sp,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 16.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (state.errorMessage != null) Color(0xDD5A2222) else Color.Black.copy(alpha = 0.86f))
-                            .border(1.dp, DarkroomBorder, RoundedCornerShape(8.dp))
-                            .clickable { onDismissMessage() }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
                 }
             }
 
@@ -542,13 +633,32 @@ fun StudioEditorLayout(
                     .fillMaxHeight()
                     .background(DarkroomSurface),
             ) {
-                // Live Histogram Card
+                // Live Histogram Card with RGBL legend header
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "HISTOGRAM",
+                            color = DarkroomTextTertiary,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.1.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            HistogramLegendDot(Color(0xFFFF4B4B))
+                            HistogramLegendDot(Color(0xFF4BE86A))
+                            HistogramLegendDot(Color(0xFF4B8BFF))
+                            HistogramLegendDot(Color(0xFFDCDCE0))
+                        }
+                    }
                     state.histogram?.let { hist ->
                         HistogramOverlay(
                             histogram = hist,
@@ -566,7 +676,7 @@ fun StudioEditorLayout(
                         Text(
                             text = dims,
                             color = DarkroomTextTertiary,
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             fontFamily = FontFamily.Monospace,
                         )
                         val gpuTag = if (state.usedGpuOps > 0) " • GPU" else ""
@@ -574,7 +684,7 @@ fun StudioEditorLayout(
                         Text(
                             text = speed,
                             color = DarkroomTextTertiary,
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             fontFamily = FontFamily.Monospace,
                         )
                     }
@@ -750,6 +860,16 @@ private fun StudioToolsRailPanel(
 }
 
 @Composable
+private fun HistogramLegendDot(color: Color) {
+    Box(
+        modifier = Modifier
+            .size(5.dp)
+            .clip(CircleShape)
+            .background(color),
+    )
+}
+
+@Composable
 private fun StudioRailItem(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -762,28 +882,28 @@ private fun StudioRailItem(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
             .background(
                 when {
-                    highlighted -> DarkroomAccent.copy(alpha = 0.16f)
                     selected -> DarkroomSurfaceElevated
+                    highlighted -> DarkroomAccent.copy(alpha = 0.08f)
                     else -> Color.Transparent
                 },
             )
-            .border(
-                1.dp,
-                when {
-                    selected -> DarkroomAccent.copy(alpha = 0.85f)
-                    highlighted -> DarkroomAccent.copy(alpha = 0.35f)
-                    else -> Color.Transparent
-                },
-                RoundedCornerShape(10.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 2.dp),
+            .padding(vertical = 8.dp, horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
+        // Crisp pro active indicator bar along the left edge (Capture One / VS Code style)
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(2.5.dp)
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(DarkroomAccent),
+            )
+        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp),

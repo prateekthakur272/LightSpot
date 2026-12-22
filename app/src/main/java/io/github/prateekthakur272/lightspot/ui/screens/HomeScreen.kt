@@ -1,6 +1,7 @@
 package io.github.prateekthakur272.lightspot.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,10 +40,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,52 +81,72 @@ fun HomeScreen(
     Scaffold(
         containerColor = DarkroomBackground,
         topBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(DarkroomSurface)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "LightSpot",
-                        color = DarkroomTextPrimary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.5).sp,
-                    )
-                    Text(
-                        text = "Offline Studio • RAW & Film",
-                        color = DarkroomTextTertiary,
-                        fontSize = 12.sp,
-                    )
-                }
-                IconButton(onClick = onOpenRawOrFile) {
-                    Icon(
-                        imageVector = AppIcons.Folder,
-                        contentDescription = "Open RAW or file",
-                        tint = DarkroomTextSecondary,
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-                Button(
-                    onClick = onPickPhoto,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DarkroomAccent,
-                        contentColor = DarkroomBackground,
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            Column(modifier = Modifier.fillMaxWidth().background(DarkroomSurface)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(60.dp)
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = AppIcons.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Import", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "LIGHTSPOT",
+                            color = DarkroomAccent,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.8.sp,
+                        )
+                        Text(
+                            text = "Offline Darkroom • RAW & Film",
+                            color = DarkroomTextTertiary,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(DarkroomBackground)
+                            .border(1.dp, DarkroomBorder, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenRawOrFile)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Folder,
+                            contentDescription = "Open RAW or file",
+                            tint = DarkroomTextSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "RAW",
+                            color = DarkroomTextSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = onPickPhoto,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DarkroomAccent,
+                            contentColor = DarkroomBackground,
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text("Import", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
                 }
+                HorizontalDivider(color = DarkroomBorder, thickness = 1.dp)
             }
         },
     ) { innerPadding ->
@@ -137,7 +162,7 @@ fun HomeScreen(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
@@ -167,17 +192,38 @@ fun HomeScreen(
                         onOpenRawOrFile = onOpenRawOrFile,
                     )
                 } else {
-                    Text(
-                        text = "RECENT EDITS (${projects.size})",
-                        color = DarkroomTextTertiary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.sp,
-                        modifier = Modifier.padding(start = 18.dp, top = 16.dp, bottom = 8.dp),
-                    )
+                    // Clean gallery section header
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "RECENT EDITS",
+                            color = DarkroomTextTertiary,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.2.sp,
+                        )
+                        Text(
+                            text = "${projects.size} ${if (projects.size == 1) "project" else "projects"}",
+                            color = DarkroomTextSecondary,
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(DarkroomSurface)
+                                .border(1.dp, DarkroomBorder, RoundedCornerShape(5.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+
+                    // Editorial full-bleed 4:5 photo cards
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 156.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        columns = GridCells.Adaptive(minSize = 164.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
@@ -230,16 +276,16 @@ private fun EmptyGalleryState(
             Box(
                 modifier = Modifier
                     .size(72.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(DarkroomSurfaceElevated)
-                    .border(1.dp, DarkroomBorder, CircleShape),
+                    .border(1.dp, DarkroomBorder, RoundedCornerShape(20.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = AppIcons.Auto,
                     contentDescription = null,
                     tint = DarkroomAccent,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(30.dp),
                 )
             }
             Spacer(Modifier.height(20.dp))
@@ -253,8 +299,9 @@ private fun EmptyGalleryState(
             Text(
                 text = "Import JPEG, PNG, or camera RAW (DNG, CR2, NEF, ARW, RW2) to start editing non-destructively.",
                 color = DarkroomTextSecondary,
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
                 lineHeight = 20.sp,
+                textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -264,18 +311,18 @@ private fun EmptyGalleryState(
                         containerColor = DarkroomAccent,
                         contentColor = DarkroomBackground,
                     ),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(9.dp),
                 ) {
-                    Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Pick Photo", fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(
                     onClick = onOpenRawOrFile,
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, DarkroomBorder),
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, DarkroomBorder),
                 ) {
-                    Icon(AppIcons.Folder, contentDescription = null, tint = DarkroomTextPrimary, modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.Folder, contentDescription = null, tint = DarkroomTextPrimary, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Open RAW", color = DarkroomTextPrimary)
                 }
@@ -298,85 +345,107 @@ private fun ProjectCard(
         SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(project.updatedAtMs))
     }
 
-    Column(
+    Box(
         modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(4f / 5f)
             .clip(RoundedCornerShape(12.dp))
-            .background(DarkroomSurface)
+            .background(DarkroomSurfaceElevated)
             .border(1.dp, DarkroomBorder, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(4f / 3f)
-                .background(DarkroomSurfaceElevated),
-        ) {
-            if (thumbnail != null && !thumbnail.isRecycled) {
-                Image(
-                    bitmap = thumbnail.asImageBitmap(),
-                    contentDescription = project.displayName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            if (project.isRaw) {
-                Text(
-                    text = "RAW",
-                    color = DarkroomBackground,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
+        // Full-bleed edge-to-edge photo
+        if (thumbnail != null && !thumbnail.isRecycled) {
+            Image(
+                bitmap = thumbnail.asImageBitmap(),
+                contentDescription = project.displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // Top badges (RAW left, active edits pill right)
+        if (project.isRaw) {
+            Text(
+                text = "RAW",
+                color = DarkroomBackground,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(DarkroomAccent)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        if (editCount > 0) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(DarkroomAccent)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(DarkroomAccent),
                 )
-            }
-            if (editCount > 0) {
                 Text(
                     text = "$editCount",
-                    color = DarkroomTextPrimary,
+                    color = Color.White,
                     fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
                 )
             }
         }
+
+        // Bottom dark gradient overlay with crisp metadata & delete icon
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)),
+                    ),
+                )
+                .padding(start = 11.dp, end = 4.dp, top = 28.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = project.displayName,
-                    color = DarkroomTextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = project.displayName.substringBeforeLast('.'),
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(1.dp))
                 Text(
                     text = "$dateLabel • ${project.width}×${project.height}",
-                    color = DarkroomTextTertiary,
-                    fontSize = 10.sp,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 9.5.sp,
+                    fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
                 Icon(
                     imageVector = AppIcons.Delete,
                     contentDescription = "Delete project",
-                    tint = DarkroomTextTertiary,
-                    modifier = Modifier.size(16.dp),
+                    tint = Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(15.dp),
                 )
             }
         }

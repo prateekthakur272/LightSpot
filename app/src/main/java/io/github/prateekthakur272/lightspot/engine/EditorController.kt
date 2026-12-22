@@ -635,6 +635,23 @@ class EditorController(
     }
 
     fun closeSession() {
+        val proj = _state.value.project
+        val bmp = _state.value.previewBitmap
+        val json = _state.value.editJson
+        if (proj != null) {
+            runCatching {
+                val thumb = if (bmp != null && !bmp.isRecycled) {
+                    store.saveThumbnail(proj.id, bmp)
+                } else proj.thumbnailPath
+                store.saveProject(
+                    proj.copy(
+                        editJson = json,
+                        updatedAtMs = System.currentTimeMillis(),
+                        thumbnailPath = thumb,
+                    ),
+                )
+            }
+        }
         cancelActiveRender()
         pendingRender.set(null)
         settleJob?.cancel()
