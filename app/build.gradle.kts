@@ -1,7 +1,18 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+val keyPropsFile = rootProject.file("key.properties")
+val keyProps = Properties().apply {
+    if (keyPropsFile.exists()) keyPropsFile.inputStream().use { load(it) }
+}
+
+val envKeystorePath: String? = System.getenv("KEYSTORE_PATH")
+val hasFileSigning = keyPropsFile.exists()
+val hasEnvSigning = !hasFileSigning && !envKeystorePath.isNullOrBlank()
 
 android {
     namespace = "io.github.prateekthakur272.lightspot"
@@ -13,14 +24,36 @@ android {
         applicationId = "io.github.prateekthakur272.lightspot"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = providers.gradleProperty("versionCode").map { it.toInt() }.getOrElse(1)
+        versionName = providers.gradleProperty("versionName").getOrElse("1.0.0")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasFileSigning || hasEnvSigning) {
+            create("release") {
+                if (hasFileSigning) {
+                    val store = keyProps.getProperty("storeFile")
+                    storeFile = rootProject.file(store)
+                    storePassword = keyProps.getProperty("storePassword")
+                    keyAlias = keyProps.getProperty("keyAlias")
+                    keyPassword = keyProps.getProperty("keyPassword")
+                } else {
+                    storeFile = file(envKeystorePath!!)
+                    storePassword = System.getenv("KEYSTORE_PASSWORD")
+                    keyAlias = System.getenv("KEY_ALIAS")
+                    keyPassword = System.getenv("KEY_PASSWORD")
+                }
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (hasFileSigning || hasEnvSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")

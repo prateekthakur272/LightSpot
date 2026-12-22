@@ -23,19 +23,17 @@ No cloud required, no accounts, no subscriptions, and full non-destructive editi
   - **Tablet & Desktop (`>= 600 dp`)**: calibrated Capture One / DaVinci Resolve-style darkroom studio with a matte viewport, persistent **RGB + Luma Histogram**, separated **Adjustments Panel** + **Tools Panel**, centered utility dialogs, bottom status strip, and keyboard shortcuts (`⌘Z`, `⌘⇧Z`, `⌘E`, `\`, `0`).
 - **Tiled full-resolution export**: bounded-memory streaming export to `Pictures/LightSpot` as **JPEG** or **PNG**, with **sRGB** or **Display P3** ICC profile embedding, EXIF/XMP/IPTC preservation, and optional GPS location stripping.
 
-## Screenshots
+## Mobile Screenshots
 
-### Mobile
-
-| Home gallery | Editor (Tools) | Active tool (Exposure) |
+| Home gallery | Editor (Tools) | Active tool (Black & White) |
 |---|---|---|
-| <img src="docs/screenshots/mobile-home.png" width="220" alt="Mobile home gallery"> | <img src="docs/screenshots/mobile-editor.png" width="220" alt="Mobile editor with fixed preview and custom tool icons"> | <img src="docs/screenshots/mobile-tool.png" width="220" alt="Mobile active tool with precision slider and histogram"> |
+| <img src="docs/screenshots/mobile-home.png" width="220" alt="Mobile home gallery"> | <img src="docs/screenshots/mobile-editor.png" width="220" alt="Mobile editor with fixed preview and custom tool icons"> | <img src="docs/screenshots/mobile-tool.png" width="220" alt="Mobile active tool with precision slider"> |
 
 | Live histogram | Looks | Layers | Export |
 |---|---|---|---|
 | <img src="docs/screenshots/mobile-histogram.png" width="180" alt="Mobile live histogram overlay"> | <img src="docs/screenshots/mobile-looks.png" width="180" alt="Mobile looks browser"> | <img src="docs/screenshots/mobile-layers.png" width="180" alt="Mobile layers bottom sheet"> | <img src="docs/screenshots/mobile-export.png" width="180" alt="Mobile export bottom sheet"> |
 
-### Desktop
+## Desktop Screenshots
 
 **Home gallery (editorial 4:5 darkroom cards)**
 
@@ -88,11 +86,18 @@ More detail in [docs/getting-started.md](docs/getting-started.md).
 | [Getting started](docs/getting-started.md) | Requirements, building `:app` and `:engine`, optional flags, running tests |
 | [Architecture](docs/architecture.md) | Module layout, C++20 rendering pipeline, real-time preview coalescing, adaptive UI |
 | [Features](docs/features.md) | Complete tool list, RAW pipeline, looks, metadata/ICC, export, keyboard shortcuts |
+| [Releasing](docs/releasing.md) | Signing secrets, tagging a release, what the workflow publishes |
 | [Contributing](docs/contributing.md) | Conventions, adding engine operations & icons, verification checks |
 
 ## Tech stack
 
 Kotlin · Jetpack Compose (Material 3) · C++20 (`:engine`) · JNI · Vulkan Compute · LibRaw 0.21.4 · libpng 1.6.47 · libjpeg-turbo 3.1.0 · OpenCV 4.13 (optional).
+
+## Continuous integration
+
+Every push and pull request runs host C++20 engine tests, Android unit tests, lint and a debug build via
+[GitHub Actions](.github/workflows/ci.yml). No secrets are needed. Pushing a `v*` tag builds a signed release APK/AAB
+and publishes it to GitHub Releases ([how](docs/releasing.md)).
 
 ## License
 

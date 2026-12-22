@@ -1,0 +1,57 @@
+# LightSpot — marketplace listing.
+# Read by the marketplace from the default branch of this repo.
+# Modeled on the Xenora listing (Xenora/.marketplace/app-info.yaml).
+
+name: LightSpot
+tagline: A professional, offline Android photo editor combining Lightroom and Snapseed with a custom C++20 RAW engine.
+
+description: |
+  LightSpot is a native, 100% offline Android photo editor powered by a custom
+  C++20 linear-light RGBA32F editing engine and a Jetpack Compose UI tailored
+  for phones, tablets and desktop windows. No cloud, no accounts, no ads and
+  no subscriptions.
+
+  Edit JPEG, PNG, WebP, HEIC and camera RAW files (DNG, CR2, NEF, ARW, RW2 and
+  more) non-destructively. Every adjustment is stored as a versioned edit
+  document, so your original pixels are never overwritten. Combine Lightroom-
+  style develop tools (Exposure, Tone, Parametric Curve, White Balance, HSL,
+  Color Grading, Calibration, Dehaze, Texture, Clarity, Detail, Lens Correction)
+  with Snapseed-style creative tools (Ambiance, Structure, Tonal Contrast,
+  HDR Scape, Drama, Glamour Glow, Halation, Vignette, Grain, Vintage, Retrolux,
+  Grunge, Noir, Black & White, Lens Blur, Frame, Perspective and Expand).
+
+  Choose from 85+ film and camera looks grouped by brand (Kodak, Fujifilm,
+  Nikon, Hasselblad, Canon, Sony, Leica, Ilford, Polaroid, CineStill,
+  Lomography and Agfa) plus 17 general LightSpot looks, each with a live
+  strength slider. View, bypass, edit, delete and drag-to-reorder layers in
+  the non-destructive stack, and export full-resolution tiled JPEG or PNG
+  files in sRGB or Display P3 with EXIF metadata preserved and optional GPS
+  stripping.
+
+  The layout adapts to the screen: a Snapseed-style fixed-preview editor on
+  phones, and a Capture One / DaVinci Resolve-style darkroom workstation on
+  tablets and desktop windows with a live RGB + Luma histogram, separated
+  adjustments and tools panels, centered dialogs, and keyboard shortcuts.
+
+category: Photography
+
+# Native Android app (Kotlin, Jetpack Compose, C++20 NDK).
+supported_os:
+  - android
+
+developer: Prateek Thakur
+website: https://github.com/prateekthakur272/LightSpot
+support_url: https://github.com/prateekthakur272/LightSpot/issues
+
+tags:
+  - photo-editor
+  - raw
+  - photography
+  - lightroom
+  - snapseed
+  - offline
+  - darkroom
+  - android
+  - kotlin
+  - jetpack-compose
+  - cpp
