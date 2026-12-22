@@ -1,47 +1,150 @@
 package io.github.prateekthakur272.lightspot
 
+import android.content.ComponentCallbacks2
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
+import io.github.prateekthakur272.lightspot.data.EditProject
+import io.github.prateekthakur272.lightspot.data.ProjectStore
+import io.github.prateekthakur272.lightspot.engine.EditorController
+import io.github.prateekthakur272.lightspot.ui.screens.EditorScreen
+import io.github.prateekthakur272.lightspot.ui.screens.HomeScreen
 import io.github.prateekthakur272.lightspot.ui.theme.LightSpotTheme
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), ComponentCallbacks2 {
+    private lateinit var store: ProjectStore
+    private lateinit var controller: EditorController
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        store = ProjectStore(applicationContext)
+        controller = EditorController(applicationContext, store)
+
         setContent {
             LightSpotTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Greeting(
-                        name = "Android",
-                        modifier = Modifier.padding(innerPadding)
-                    )
+                val state by controller.state.collectAsState()
+                var projects by remember { mutableStateOf(store.listProjects()) }
+                val inEditor = state.project != null
+
+                fun refreshProjects() {
+                    projects = store.listProjects()
+                }
+
+                val photoPicker = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.PickVisualMedia(),
+                ) { uri ->
+                    if (uri != null) {
+                        controller.openFromUri(uri)
+                    }
+                }
+
+                val filePicker = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument(),
+                ) { uri ->
+                    if (uri != null) {
+                        controller.openFromUri(uri)
+                    }
+                }
+
+                BackHandler(enabled = inEditor) {
+                    controller.closeSession()
+                    refreshProjects()
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .safeDrawingPadding(),
+                ) {
+                    if (inEditor) {
+                        EditorScreen(
+                            state = state,
+                            onBack = {
+                                controller.closeSession()
+                                refreshProjects()
+                            },
+                            onUndo = { controller.undo() },
+                            onRedo = { controller.redo() },
+                            onToggleHistogram = { controller.toggleHistogram() },
+                            onSelectTab = { controller.selectTab(it) },
+                            onSelectOp = { controller.selectOp(it) },
+                            onParamChange = { op, name, value, interactive ->
+                                controller.updateParam(op, name, value, interactive = interactive)
+                            },
+                            onFinishInteractive = { controller.finishInteractiveEdit() },
+                            onResetOp = { controller.resetOp(it) },
+                            onToggleNode = { controller.toggleNode(it) },
+                            onDeleteNode = { controller.removeNode(it) },
+                            onMoveNode = { from, to -> controller.moveNode(from, to) },
+                            onResetAll = { controller.resetAllEdits() },
+                            onRestoreJson = { controller.restoreEditJson(it) },
+                            onSelectLookBrand = { controller.selectLookBrand(it) },
+                            onApplyLook = { controller.applyLook(it, 1f, interactive = false) },
+                            onLookAmountChange = { amount, interactive ->
+                                controller.updateLookAmount(amount, interactive = interactive)
+                            },
+                            onAutoEnhance = { controller.applyAutoEnhance(it) },
+                            onAutoHorizon = { controller.applyAutoHorizon() },
+                            onExport = { controller.exportPhoto(it) },
+                            onClearExportStatus = { controller.clearExportStatus() },
+                            onDismissMessage = { controller.clearMessage() },
+                        )
+                    } else {
+                        HomeScreen(
+                            projects = projects,
+                            store = store,
+                            isLoading = state.isLoading,
+                            errorMessage = state.errorMessage,
+                            onPickPhoto = {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                            onOpenRawOrFile = {
+                                filePicker.launch(arrayOf("*/*"))
+                            },
+                            onOpenProject = { project: EditProject ->
+                                controller.openProject(project)
+                            },
+                            onDeleteProject = { project: EditProject ->
+                                store.deleteProject(project.id)
+                                refreshProjects()
+                            },
+                            onDismissError = { controller.clearMessage() },
+                        )
+                    }
                 }
             }
         }
     }
-}
 
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Text(
-        text = "Hello $name!",
-        modifier = modifier
-    )
-}
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::controller.isInitialized) {
+            controller.trimMemory(level)
+        }
+    }
 
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    LightSpotTheme {
-        Greeting("Android")
+    override fun onDestroy() {
+        if (::controller.isInitialized) {
+            controller.close()
+        }
+        super.onDestroy()
     }
 }

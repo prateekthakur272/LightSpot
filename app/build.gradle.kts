@@ -34,9 +34,13 @@ android {
     buildFeatures {
         compose = true
     }
+    packaging {
+        jniLibs.pickFirsts += "**/libc++_shared.so"
+    }
 }
 
 dependencies {
+    implementation(project(":engine"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
