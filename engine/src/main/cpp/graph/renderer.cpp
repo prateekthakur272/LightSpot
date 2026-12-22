@@ -27,7 +27,7 @@ Result<Renderer::Plan> Renderer::plan(const EditDocument& doc, uint64_t key, boo
   for (const Operation& op : doc.operations) {
     const OperationDef* def = registry_.find(op.type);
     if (!op.enabled || !def || !def->sourceOp || op.version > def->version) continue;
-    auto norm = def->normalize(op.params);
+    auto norm = def->normalize(op.version < def->version && def->migrate ? def->migrate(op.params, op.version) : op.params);
     if (!norm) return makeError(ErrorCode::InvalidArgument, "operation '" + op.id + "': " + norm.error().message);
     if (isRaw) plan.develop = norm.take();
     else warnings.push_back("'" + op.type + "' (" + op.id + ") applies to RAW sources only; ignored");
@@ -49,7 +49,7 @@ Result<Renderer::Plan> Renderer::plan(const EditDocument& doc, uint64_t key, boo
       continue;
     }
     if (def->sourceOp) continue;
-    auto norm = def->normalize(op.params);
+    auto norm = def->normalize(op.version < def->version && def->migrate ? def->migrate(op.params, op.version) : op.params);
     if (!norm) return makeError(ErrorCode::InvalidArgument, "operation '" + op.id + "': " + norm.error().message);
     if (def->isIdentity(norm.value())) continue;
     key = hashCombine(key, hashString(def->type));

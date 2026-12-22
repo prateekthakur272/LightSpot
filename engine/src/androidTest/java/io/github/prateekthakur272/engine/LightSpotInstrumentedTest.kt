@@ -596,4 +596,114 @@ class LightSpotInstrumentedTest {
         assertTrue(chroma(full) < 2.0 && chroma(half) > chroma(full) + 3.0 && chroma(none) > chroma(half))
         Log.i(tag, "rendered $rendered camera looks")
     }
+
+    @Test
+    fun undoRedoMetadataMigrationAndMemoryTrimWork() {
+        val ops = LightSpotCatalog.operations()
+        val exposure = ops.first { it.type == "exposure" }.params.first()
+        assertEquals(-5.0, exposure.min!!, 1e-9)
+        assertEquals(5.0, exposure.max!!, 1e-9)
+        assertTrue(ops.all { it.label.isNotEmpty() && it.category != "Other" })
+        assertTrue(ops.first { it.type == "black-white" }.params.any { it.name == "filter" && it.choices!!.size == 6 })
+
+        fun doc(ev: Double) = """{"schemaVersion":1,"operations":[{"id":"e1","type":"exposure","version":1,"enabled":true,"parameters":{"ev":$ev}}]}"""
+        EditHistory(doc(0.0)).use { h ->
+            assertFalse(h.canUndo)
+            for (ev in listOf(0.1, 0.2, 0.3)) h.commit(doc(ev), "e1")   // one slider drag
+            assertEquals(2, h.size)
+            h.commit(doc(1.0))
+            assertTrue(h.undo())
+            assertTrue(h.current.contains("0.3"))
+            assertTrue(h.redo())
+            assertFalse(h.redo())
+        }
+        val m = LightSpotCatalog.migrate(doc(1.0))
+        assertFalse(m.changed)   // already current
+
+        val img = LightSpotImage.fromRgba8(ByteArray(64 * 64 * 4) { 120.toByte() }, 64, 64).track()
+        engine.render(img, doc(1.0)).image.track()
+        assertTrue(engine.cacheBytes > 0)
+        engine.trimMemory(15)
+        assertEquals(0L, engine.cacheBytes)
+        engine.setCacheBudget(1L shl 20)
+    }
+
+    @Test
+    fun advancedRetouchingFusionAndBlemishDetectionRunOnADevice() {
+        fun photo(w: Int, h: Int, gain: Float): LightSpotImage {
+            val px = ByteArray(w * h * 4)
+            for (y in 0 until h) for (x in 0 until w) {
+                val base = 0.002f + 1.2f * x / w
+                val tex = 1f + 0.3f * (((x / 4) * 7 + (y / 4) * 13) % 5 - 2) / 2f
+                val v = (minOf(1f, base * tex * gain).let { Math.pow(it.toDouble(), 1 / 2.2) } * 255).toInt().coerceIn(0, 255).toByte()
+                val i = (y * w + x) * 4
+                px[i] = v; px[i + 1] = v; px[i + 2] = v; px[i + 3] = 255.toByte()
+            }
+            return LightSpotImage.fromRgba8(px, w, h).track()
+        }
+        val bracket = listOf(photo(160, 120, 0.15f), photo(160, 120, 1f), photo(160, 120, 6f))
+        val fused = LightSpotImage.fuseExposures(bracket).track()
+        assertEquals(160, fused.width)
+        assertEquals(120, fused.height)
+
+        val ops = LightSpotCatalog.operations().map { it.type }
+        for (t in listOf("denoise-nlm", "deblur", "soften-skin", "red-eye")) assertTrue(t, t in ops)
+        val doc = """{"schemaVersion":1,"operations":[
+            {"id":"n","type":"denoise-nlm","version":1,"enabled":true,"parameters":{"luminance":60,"color":40,"search":2}},
+            {"id":"d","type":"deblur","version":1,"enabled":true,"parameters":{"amount":60,"radius":1.0,"iterations":4}},
+            {"id":"s","type":"soften-skin","version":1,"enabled":true,"parameters":{"amount":60,"radius":10}},
+            {"id":"r","type":"red-eye","version":1,"enabled":true,"parameters":{"spots":[{"x":0.5,"y":0.5,"radius":0.05}]}}]}"""
+        val out = engine.render(fused, doc).image.track()
+        assertEquals(160, out.width)
+        // Spots can be found and healed through the API.
+        val spots = LightSpotImage.fromRgba8(ByteArray(300 * 200 * 4) { if (it % 4 == 3) 255.toByte() else 150.toByte() }, 300, 200).track().detectBlemishesJson()
+        assertEquals("[]", spots)
+    }
+
+    private fun peakRssMb(): Long =
+        File("/proc/self/status").readLines().first { it.startsWith("VmHWM:") }.split(Regex("\\s+"))[1].toLong() / 1024
+
+    private fun rssMb(): Long =
+        File("/proc/self/status").readLines().first { it.startsWith("VmRSS:") }.split(Regex("\\s+"))[1].toLong() / 1024
+
+    @Test
+    fun aTwentyFourMegapixelExportWithHeavyFiltersStaysWithinItsMemoryBudget() {
+        val w = 6000; val h = 4000
+        val px = ByteArray(w * h * 4)
+        for (y in 0 until h) for (x in 0 until w) {
+            val i = (y * w + x) * 4
+            val n = ((x * 7919 + y * 104729) % 23) - 11
+            px[i] = (60 + 120 * x / w + n).coerceIn(0, 255).toByte()
+            px[i + 1] = (50 + 130 * y / h + n).coerceIn(0, 255).toByte()
+            px[i + 2] = (180 - 90 * x / w + n).coerceIn(0, 255).toByte()
+            px[i + 3] = 255.toByte()
+        }
+        val src = LightSpotImage.fromRgba8(px, w, h).track()
+        val doc = """{"schemaVersion":1,"operations":[
+            {"id":"a","type":"exposure","version":1,"enabled":true,"parameters":{"ev":0.3}},
+            {"id":"b","type":"clarity","version":1,"enabled":true,"parameters":{"amount":30}},
+            {"id":"c","type":"denoise-nlm","version":1,"enabled":true,"parameters":{"luminance":40,"color":30,"search":1}},
+            {"id":"d","type":"soften-skin","version":1,"enabled":true,"parameters":{"amount":40,"radius":15}},
+            {"id":"e","type":"deblur","version":1,"enabled":true,"parameters":{"amount":40,"radius":0.8,"iterations":3}}]}"""
+        val budget = 256L * 1024 * 1024
+        val file = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "big24mp.jpg")
+        System.gc()
+        val before = rssMb()
+        val t0 = System.nanoTime()
+        val (ow, oh) = engine.export(src, doc, file.path, ImageFormat.JPEG, memoryBudgetBytes = budget)
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        val peak = peakRssMb()
+        Log.i(tag, "24 MP export with heavy filters: ${ms} ms, rss before ${before} MB, peak ${peak} MB, budget ${budget shr 20} MB, file ${file.length() shr 10} KB")
+        assertEquals(w, ow); assertEquals(h, oh)
+        assertTrue(file.length() > 100_000)
+        file.delete()
+        // Pressure handling: after the export the render cache is dropped on request and later renders still work.
+        engine.render(LightSpotImage.fromRgba8(ByteArray(200 * 200 * 4) { 100 }, 200, 200).track(), doc).image.track()
+        engine.trimMemory(80)
+        assertEquals(0L, engine.cacheBytes)
+        // Memory grew by about the budget (a little slack for allocator overhead), not by the many 384 MB buffers that whole-image
+        // float processing of 24 MP would need.
+        val growth = peak - before
+        assertTrue("memory grew by $growth MB with a ${budget shr 20} MB budget", growth <= (budget shr 20) * 13 / 10)
+    }
 }

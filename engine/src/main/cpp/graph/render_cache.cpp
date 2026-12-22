@@ -36,6 +36,22 @@ void RenderCache::evictLocked() {
   }
 }
 
+void RenderCache::setMaxBytes(size_t bytes) {
+  std::lock_guard<std::mutex> lock(mu_);
+  maxBytes_ = bytes;
+  evictLocked();
+}
+
+void RenderCache::trimTo(size_t bytes) {
+  std::lock_guard<std::mutex> lock(mu_);
+  while (bytes_ > bytes && !lru_.empty()) {
+    const Entry& victim = lru_.back();
+    bytes_ -= victim.bytes;
+    index_.erase(victim.key);
+    lru_.pop_back();
+  }
+}
+
 void RenderCache::clear() {
   std::lock_guard<std::mutex> lock(mu_);
   lru_.clear();

@@ -1,10 +1,44 @@
 #include "graph/looks.h"
 
+#include <map>
+#include <string>
+
 #include "graph/camera_looks.h"
 
 namespace lightspot {
 
 namespace {
+
+// One line for each of the general looks, shown under the name in a picker.
+std::string describe(const std::string& name) {
+  static const std::map<std::string, std::string> d = {
+      {"Portrait", "Soft, flattering skin with a gentle glow and lifted shadows."},
+      {"Smooth", "Smooths texture and adds a soft glow for a clean, dreamy finish."},
+      {"Pop", "Vivid colour and punchy midtones that make a picture jump."},
+      {"Accent", "Dramatic local contrast with extra ambiance and a touch of vibrance."},
+      {"Faded Glow", "Faded, warm film tones with a glowing highlight bloom."},
+      {"Morning", "Bright, warm morning light with a soft golden glow."},
+      {"Bright", "Opens shadows and brightens the whole picture."},
+      {"Fine Art", "Muted colour, strong tonal contrast and a gentle dark vignette."},
+      {"Push", "HDR-style detail and rich colour, pushed hard."},
+      {"Structure", "Crisp texture and micro-contrast for rough surfaces and architecture."},
+      {"Silhouette", "Darkens the scene so bright backgrounds turn subjects into shapes."},
+      {"Black & White", "Classic monochrome with balanced contrast."},
+      {"Noir", "Deep blacks, hard contrast, grain and a heavy vignette."},
+      {"Vintage Film", "Faded colour, warm cast and a soft vignette like an old print."},
+      {"Retro", "Light leaks, scratches and grain for a worn, retro feel."},
+      {"Grainy Film", "Visible film grain with softly faded blacks."},
+      {"Grunge", "Gritty texture, strong contrast and muted colour."},
+      {"Teal & Orange", "Cinema colour: warm skin tones against cool teal shadows."},
+      {"Cinematic", "Wide-screen movie mood with graded shadows and highlights."},
+      {"Bleach Bypass", "Silvery, desaturated, high-contrast look of skipped-bleach film."},
+      {"Clear Sky", "Deepens blue skies and removes haze."},
+      {"Soft Skin", "Gently smooths skin texture while keeping eyes and edges sharp."},
+      {"Matte Film", "Lifted blacks and muted colour for a modern matte finish."},
+  };
+  auto it = d.find(name);
+  return it != d.end() ? it->second : std::string();
+}
 
 const char* kLooks[] = {
     R"({"name":"Portrait","operations":[
@@ -82,6 +116,7 @@ const std::vector<Preset>& builtinLooks() {
       if (!p) return;
       Preset preset = p.take();
       if (preset.brand.empty()) preset.brand = "LightSpot";
+      if (preset.description.empty()) preset.description = describe(preset.name);
       v.push_back(std::move(preset));
     };
     for (const char* text : kLooks) add(text);

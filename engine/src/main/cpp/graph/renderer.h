@@ -120,6 +120,16 @@ class Renderer {
   Result<std::pair<int, int>> outputSize(const SourcePtr& source, const EditDocument& doc) const;
 
   RenderCache& cache() { return cache_; }
+
+  // Reacts to memory pressure: how hard to cut back. The assets (LUTs, overlay images) and running renders are untouched; results
+  // are simply recomputed when needed again.
+  //   Light:    keep at most half of the render cache.
+  //   Moderate: drop the whole render cache.
+  //   Critical: also drop the low-pass plane cache of renderRegion.
+  enum class Trim { Light, Moderate, Critical };
+  void trimMemory(Trim level);
+  // Sets the render cache budget in bytes (evicts at once if it shrinks). The default is 256 MiB: lower it on small devices.
+  void setCacheBudget(size_t bytes) { cache_.setMaxBytes(bytes); }
   // Number of edits whose low-pass planes are cached for renderRegion (diagnostics, tests).
   size_t cachedPlaneSets() { std::lock_guard<std::mutex> lock(planeMutex_); return planeCache_.size(); }
 

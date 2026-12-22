@@ -15,10 +15,14 @@ add_executable(lightspot_tests
   test_lowpass.cpp
   test_lightroom.cpp
   test_camera_looks.cpp
+  test_concurrency.cpp
+  test_fuzz.cpp
+  test_golden.cpp
   test_tiled.cpp
   test_raw.cpp
   test_graph.cpp
   test_image_io.cpp
+  test_advanced.cpp
   test_api.cpp
 )
 target_link_libraries(lightspot_tests PRIVATE lightspot_engine)

@@ -64,13 +64,20 @@ struct OperationDef {
   // A different "no effect" value for a parameter when a preset is interpolated, if the operation's default is not the
   // neutral one: black-white defaults to mix 100 (fully monochrome) but a preset at strength 0 must keep the colour.
   std::function<std::optional<double>(const std::string& key)> presetNeutral;  // optional
+  // Upgrades the parameters of an operation saved with an older `version` to the current schema. Whenever an operation's
+  // output or parameters change meaning, raise `version` and describe how old documents map here: the golden-image test fails
+  // if the output of an operation changes while its version stays the same. Applied when rendering and by migrateDocument().
+  std::function<Json(const Json& params, int fromVersion)> migrate;  // optional
+  // Extra working memory the operation allocates per pixel of its input while it runs (planes, accumulators), beyond the
+  // images themselves. The tiled exporter adds it to its memory estimate so heavy filters get smaller tiles.
+  int scratchBytesPerPixel = 0;
 };
 
 // Operations tied to one image's geometry or content: they cannot be part of a preset or nested
 // in a `local` adjustment (which must keep the image size and be reusable across images).
 inline bool isImageSpecificOp(const std::string& t) {
   return t == "orientation" || t == "crop" || t == "straighten" || t == "local" || t == "perspective" || t == "expand" ||
-         t == "heal";
+         t == "heal" || t == "red-eye";
 }
 
 class OperationRegistry {

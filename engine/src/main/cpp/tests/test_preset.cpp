@@ -1,3 +1,4 @@
+#include "graph/history.h"
 #include "graph/preset.h"
 #include "graph/renderer.h"
 #include "test_util.h"
@@ -96,4 +97,23 @@ TEST(preset_strength_keeps_hue_angles_and_interpolates_amounts) {
   auto back = Preset::fromJson(meta.toJson()).take();
   EXPECT_EQ(back.description, std::string("inspired by"));
   EXPECT(back.monochrome);
+}
+
+TEST(edit_history_undoes_redoes_and_coalesces_slider_drags) {
+  EditDocument a;
+  EditHistory h(a);
+  auto withEv = [](double ev) { EditDocument d; Operation o; o.id = "exposure-1"; o.type = "exposure"; o.params = Json::object(); o.params.set("ev", ev); d.operations.push_back(o); return d; };
+  EXPECT(!h.canUndo());
+  for (double ev : {0.1, 0.2, 0.3, 0.4}) h.commit(withEv(ev), "exposure-1");   // one drag
+  EXPECT_EQ(h.size(), size_t(2));                                               // initial + one step
+  h.commit(withEv(1.0));                                                        // a separate edit
+  EXPECT_EQ(h.size(), size_t(3));
+  EXPECT(h.undo()); EXPECT_NEAR(h.current().operations[0].params["ev"].number(), 0.4, 1e-9);
+  EXPECT(h.undo()); EXPECT(h.current().operations.empty());
+  EXPECT(!h.undo());
+  EXPECT(h.redo()); EXPECT(h.redo()); EXPECT(!h.redo());
+  EXPECT_NEAR(h.current().operations[0].params["ev"].number(), 1.0, 1e-9);
+  h.undo();
+  h.commit(withEv(2.0));                                                        // a new edit after undo drops the redo branch
+  EXPECT(!h.canRedo());
 }

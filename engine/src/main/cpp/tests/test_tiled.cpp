@@ -634,3 +634,30 @@ TEST(tiled_equals_whole_for_halation) {
 TEST(tiled_equals_whole_for_channel_mixer) {
   expectTiledMatches("channel-mixer", texturedSource(300, 220), docOf({{"channel-mixer", R"({"rr":10,"rg":95,"rb":-5,"gr":60,"gg":30,"gb":10,"bb":80})"}}));
 }
+
+TEST(tiled_equals_whole_for_advanced_retouching) {
+  ImagePtr src = texturedSource(700, 220);
+  expectTiledMatches("denoise-nlm", src, docOf({{"denoise-nlm", R"({"luminance":60,"color":40,"detail":30,"search":2})"}}));
+  expectTiledMatches("deblur", src, docOf({{"deblur", R"({"amount":80,"radius":1.2,"iterations":3})"}}));
+  expectTiledMatches("soften-skin", src, docOf({{"soften-skin", R"({"amount":80,"radius":12,"smoothness":40,"skinOnly":30})"}}));
+  expectTiledMatches("red-eye", src, docOf({{"red-eye", R"({"spots":[{"x":0.3,"y":0.4,"radius":0.05},{"x":0.7,"y":0.5,"radius":0.04}],"sensitivity":90})"}}));
+  expectTiledMatches("chain", src, docOf({{"denoise-nlm", R"({"luminance":40,"search":1})"}, {"soften-skin", R"({"amount":50,"radius":8})"}, {"detail", R"({"amount":50})"}}));
+}
+
+TEST(tiled_heavy_filters_get_smaller_tiles_than_light_ones) {
+  ImagePtr src = texturedSource(2400, 1200);
+  auto bandRows = [&](const EditDocument& d) {
+    Renderer r;
+    Rgba8ImageSink sink; ExportOptions eo; eo.memoryBudgetBytes = 96ull << 20;
+    auto st = r.exportTiled(src, d, sink, eo);
+    EXPECT(st.ok());
+    return st.ok() ? st.value().tileRows : 0;
+  };
+  const int light = bandRows(docOf({{"exposure", R"({"ev":0.3})"}}));
+  const int skin = bandRows(docOf({{"soften-skin", R"({"amount":50,"radius":10})"}}));
+  const int nlm = bandRows(docOf({{"denoise-nlm", R"({"luminance":40,"search":1})"}}));
+  std::printf("    band rows with a 96 MB budget: light %d, soften-skin %d, nlm %d\n", light, skin, nlm);
+  EXPECT(skin < light);
+  EXPECT(nlm < light);
+  EXPECT(skin < nlm);   // soften-skin needs the most scratch
+}

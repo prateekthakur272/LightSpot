@@ -73,8 +73,12 @@ add_library(lightspot_engine STATIC
   graph/builtin_ops_extra.cpp
   graph/builtin_ops_creative.cpp
   graph/builtin_ops_lightroom.cpp
+  graph/builtin_ops_advanced.cpp
+  filters/advanced.cpp
+  filters/fusion.cpp
   graph/preset.cpp
   graph/looks.cpp
+  graph/migration.cpp
   graph/camera_looks.cpp
   graph/catalogue.cpp
   graph/assets.cpp

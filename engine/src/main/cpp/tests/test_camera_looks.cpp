@@ -273,3 +273,13 @@ TEST(camera_looks_export_in_tiles_exactly_like_the_whole_render) {
   }
   EXPECT(checked >= 80);
 }
+
+TEST(every_look_has_a_brand_and_a_description) {
+  auto looks = Json::parse(looksJson()).take();
+  EXPECT(looks.items().size() >= 100);
+  for (const Json& l : looks.items()) {
+    if (l["description"].string().empty()) std::printf("    no description: %s\n", l["name"].string().c_str());
+    EXPECT(!l["description"].string().empty());
+    EXPECT(!l["brand"].string().empty());
+  }
+}

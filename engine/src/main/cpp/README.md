@@ -416,3 +416,56 @@ backend (milestone 6) matter.
   operation-version migrations (only "newer than supported" is detected).
 * **Truncated JPEGs** decode as far as the data goes instead of failing.
 * Tests use a small built-in runner; swap to GoogleTest once it is vendored.
+
+
+## Threads and memory
+
+**Thread safety.** One `Renderer` (an engine handle) may be used from any number of threads at once: renders, `renderRegion`,
+tiled exports, `clearCache`, `trimMemory` and `setCacheBudget` can all run concurrently. The render cache, the region plane cache and
+the asset store are internally locked; images are immutable once produced, so results can be shared freely. `EditHistory` is not
+internally locked (the Kotlin wrapper synchronizes it). `test_concurrency.cpp` runs eight threads against one engine and compares
+every result with the single-threaded one; it is clean under ThreadSanitizer. Cancelling a render from another thread is the
+intended way to drop a stale slider position.
+
+**Memory.** The render cache defaults to 256 MiB (`setCacheBudget`). Call `trimMemory` from `onTrimMemory`: light pressure keeps half
+of the cache, moderate drops it, critical also drops the 100 % zoom plane cache. Nothing is lost but recomputation time.
+
+## Operation metadata, versions and regression tests
+
+`operationsJson()` (Kotlin: `LightSpotCatalog.operations()`) describes every operation for a UI: label, category and for each
+parameter its range, step, default and, for fixed lists, the choices. Ranges are read back from the engine's own normalization, and
+a test verifies each advertised range against what the engine clamps to, so the metadata cannot drift from the code.
+
+Saved edits must keep their meaning. Each operation has a `version`; when its output or parameters change in a way users would
+notice, raise it and give `OperationDef::migrate` a function that maps old parameters to new ones. The renderer applies it on the
+fly, and `migrateDocument()` (Kotlin: `LightSpotCatalog.migrate`) rewrites a stored document. `test_golden.cpp` renders every
+operation with strong settings on a fixed scene and compares a colour signature with `tests/golden_ops.inc`: changing an operation
+without raising its version fails the test. To accept an intended change:
+`LIGHTSPOT_UPDATE_GOLDEN=$PWD/tests/golden_ops.inc build/tests/lightspot_tests golden`.
+
+## Undo / redo
+
+`EditHistory` (Kotlin: `EditHistory`) keeps edit-document snapshots, a few kilobytes each, never pixels. Commits with the same
+coalesce key (for example the operation id during a slider drag) merge into one undo step; a commit after an undo drops the redo
+branch.
+
+## Sanitizers and fuzzing
+
+`test_fuzz.cpp` mutates PNG/JPEG files (with EXIF, XMP, IPTC and chunked ICC), ICC profiles, `.cube` LUTs, edit documents and presets,
+and feeds in deeply nested JSON; nothing may crash or hang. The whole suite is clean under AddressSanitizer + UBSan and the
+concurrency tests under ThreadSanitizer: `cmake -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined" ...`.
+
+
+## Advanced retouching and merging
+
+| Tool | What it does | Notes |
+| --- | --- | --- |
+| `denoise-nlm` | Non-local-means noise reduction (`luminance`, `detail`, `color`, `search`) | Averages a pixel with look-alike pixels in a (2*search+1)^2 window; keeps edges that a blur would smear. The window is in pixels (noise is per pixel), so it costs about 8x a plain denoise at `search` 3. Tiled exports are exact. |
+| `deblur` | Richardson-Lucy deconvolution of a Gaussian blur (`amount`, `radius`, `iterations`, `noise`) | Accelerated update, luminance only (hue preserved). Raises edge steepness about 1.8x on a test blur of 1.5 px with no ringing; `noise` damps grain amplification. Its halo grows with the iterations. |
+| `soften-skin` | Guided-filter smoothing mostly on skin tones (`amount`, `radius`, `smoothness`, `keepDetail`, `skinOnly`, `tolerance`) | Edges, eyes and hair stay sharp because the filter follows edges; the skin mask comes from the smoothed colour. No face detection: it relies on colour, so `skinOnly` 0 smooths everything and a local mask limits it. |
+| `red-eye` | Desaturates and darkens red pupils inside given circles | The app supplies the eye positions (a tap); automatic eye finding needs a model. |
+| `fuseExposures` | Exposure fusion of a bracket of 2 to 9 photos (Mertens), with hand-held alignment | `LightSpotImage.fuseExposures(list)`. No exposure metadata needed. Alignment finds shifts up to about 30 px by median-threshold bitmaps; rotation and parallax are not corrected. |
+| `detectBlemishes` | Finds sensor dust and blemishes and returns heal spots | `LightSpotImage.detectBlemishesJson()`: round, isolated, small spots that differ from a calm surrounding; hairs, lines and textured areas are ignored. |
+
+Limits worth knowing: skin softening and red-eye do not find faces or eyes by themselves (that needs a detector model), exposure
+fusion does not warp frames (moving subjects can ghost), and deblur undoes only a known Gaussian-like blur, not motion blur.

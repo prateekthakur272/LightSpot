@@ -48,5 +48,7 @@ void registerDetailAndLocalOps(OperationRegistry& r);
 void registerCreativeOps(OperationRegistry& r);
 // Registered in builtin_ops_lightroom.cpp (Lightroom-style develop tools).
 void registerLightroomOps(OperationRegistry& r);
+// Registered in builtin_ops_advanced.cpp (noise reduction, deblur, skin smoothing, red-eye).
+void registerAdvancedOps(OperationRegistry& r);
 
 }  // namespace lightspot::ops

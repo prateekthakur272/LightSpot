@@ -293,4 +293,95 @@ Result<HorizonResult> detectHorizon(const Image& image) {
   return out;
 }
 
+Result<std::vector<BlemishSpot>> detectBlemishes(const Image& image, const BlemishOptions& opt) {
+  auto proxy = proxyOf(image, 1400);
+  if (!proxy) return proxy.error();
+  const Image& img = *proxy.value();
+  const int w = img.width(), h = img.height();
+  const float le = float(std::max(w, h));
+  const float sens = std::clamp(opt.sensitivity / 100.0f, 0.0f, 1.0f);
+  const float maxR = std::max(2.0f, opt.maxRadius * le);   // in proxy pixels
+  std::vector<BlemishSpot> spots;
+  if (w < 24 || h < 24) return spots;
+
+  // Encoded luminance, a lightly smoothed copy and a large-scale background; the difference is the "spot signal".
+  std::vector<float> L(size_t(w) * h);
+  for (int y = 0; y < h; ++y) {
+    const float* p = img.row<float>(y);
+    for (int x = 0; x < w; ++x, p += 4)
+      L[size_t(y) * w + x] = kLumaR * linearToSrgb(p[0]) + kLumaG * linearToSrgb(p[1]) + kLumaB * linearToSrgb(p[2]);
+  }
+  std::vector<float> small = L, bg = L;
+  gaussianBlurPlane(small, w, h, 0.7f);
+  gaussianBlurPlane(bg, w, h, std::max(4.0f, 2.2f * maxR));
+  std::vector<float> r(L.size());
+  for (size_t i = 0; i < r.size(); ++i) r[i] = small[i] - bg[i];
+
+  // Noise level of the signal: median absolute deviation.
+  std::vector<float> absr(r.size());
+  for (size_t i = 0; i < r.size(); ++i) absr[i] = std::fabs(r[i]);
+  std::vector<float> tmp = absr;
+  std::nth_element(tmp.begin(), tmp.begin() + tmp.size() / 2, tmp.end());
+  const float sigma = 1.4826f * tmp[tmp.size() / 2];
+  const float thr = std::max(0.02f, sigma * (9.0f - 6.0f * sens));
+
+  std::vector<uint8_t> seen(r.size(), 0);
+  std::vector<int> stack, comp;
+  for (int sign : {-1, 1}) {
+    if ((sign < 0 && !opt.dark) || (sign > 0 && !opt.bright)) continue;
+    std::fill(seen.begin(), seen.end(), uint8_t(0));
+    auto hit = [&](size_t i) { return sign * r[i] > thr; };
+    for (int y0 = 1; y0 < h - 1; ++y0) for (int x0 = 1; x0 < w - 1; ++x0) {
+      const size_t i0 = size_t(y0) * w + x0;
+      if (seen[i0] || !hit(i0)) continue;
+      // Flood fill one connected component.
+      comp.clear(); stack.assign(1, int(i0)); seen[i0] = 1;
+      int minX = x0, maxX = x0, minY = y0, maxY = y0;
+      bool tooBig = false;
+      while (!stack.empty()) {
+        const int idx = stack.back(); stack.pop_back();
+        comp.push_back(idx);
+        const int cx = idx % w, cy = idx / w;
+        minX = std::min(minX, cx); maxX = std::max(maxX, cx); minY = std::min(minY, cy); maxY = std::max(maxY, cy);
+        if (comp.size() > size_t(kPi * maxR * maxR * 1.6f) + 8) tooBig = true;   // keep flooding (to mark it seen) but stop growing the list
+        static const int nx[4] = {1, -1, 0, 0}, ny[4] = {0, 0, 1, -1};
+        for (int k = 0; k < 4; ++k) {
+          const int xx = cx + nx[k], yy = cy + ny[k];
+          if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+          const size_t j = size_t(yy) * w + xx;
+          if (seen[j] || !hit(j)) continue;
+          seen[j] = 1;
+          stack.push_back(int(j));
+        }
+        if (tooBig && stack.size() > 4096) { stack.clear(); break; }
+      }
+      if (tooBig) continue;
+      const int bw = maxX - minX + 1, bh = maxY - minY + 1, area = int(comp.size());
+      if (area < 3 || bw > 2.0f * maxR + 2 || bh > 2.0f * maxR + 2) continue;
+      if (std::max(bw, bh) > 2.4f * std::min(bw, bh)) continue;                          // thin lines, hairs, scratches
+      if (area < 0.45f * kPi / 4.0f * bw * bh * 1.27f) continue;                         // not blob-like (compactness)
+      double sum = 0, cxs = 0, cys = 0;
+      for (int idx : comp) { sum += sign * r[idx]; cxs += idx % w; cys += idx / w; }
+      const float strength = float(sum / area);
+      // Isolation: the ring around the blob must be calm, otherwise this is texture rather than a lone spot.
+      const int pad = 4;
+      double ringAbs = 0; long ringN = 0;
+      for (int y = std::max(0, minY - pad); y <= std::min(h - 1, maxY + pad); ++y)
+        for (int x = std::max(0, minX - pad); x <= std::min(w - 1, maxX + pad); ++x) {
+          if (x >= minX - 1 && x <= maxX + 1 && y >= minY - 1 && y <= maxY + 1) continue;
+          ringAbs += std::fabs(r[size_t(y) * w + x]); ++ringN;
+        }
+      if (ringN && ringAbs / ringN > 0.35f * strength) continue;
+      BlemishSpot s;
+      s.x = float(cxs / area + 0.5) / w; s.y = float(cys / area + 0.5) / h;
+      s.radius = (0.5f * std::max(bw, bh) + 2.0f) / le;
+      s.strength = std::min(1.0f, strength);
+      spots.push_back(s);
+    }
+  }
+  std::sort(spots.begin(), spots.end(), [](const BlemishSpot& a, const BlemishSpot& b) { return a.strength > b.strength; });
+  if (int(spots.size()) > opt.maxSpots) spots.resize(size_t(std::max(0, opt.maxSpots)));
+  return spots;
+}
+
 }  // namespace lightspot

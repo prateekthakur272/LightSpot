@@ -62,9 +62,14 @@ std::vector<Rect> backwardRects(const std::vector<Stage>& stages, const Rect& ba
 }
 
 size_t estimateBytes(const std::vector<Stage>& stages, const Rect& band) {
-  long long peak = 0;
-  for (const Rect& r : backwardRects(stages, band)) peak = std::max(peak, r.area());
-  return static_cast<size_t>(peak) * kWorkingBytesPerPixel * kLiveImagesPerStage;
+  const std::vector<Rect> rects = backwardRects(stages, band);
+  constexpr long long kBase = kWorkingBytesPerPixel * kLiveImagesPerStage;
+  long long peak = rects.back().area() * kBase;
+  for (size_t k = 0; k < stages.size(); ++k) {
+    const long long scratch = stages[k].def ? stages[k].def->scratchBytesPerPixel : 0;   // filters with big temporary planes
+    peak = std::max(peak, rects[k].area() * (kBase + scratch));
+  }
+  return static_cast<size_t>(peak);
 }
 
 // Streams an already complete image to the sink (fallback path).
@@ -545,6 +550,19 @@ Result<std::pair<int, int>> Renderer::outputSize(const SourcePtr& source, const 
     }
   }
   return std::make_pair(w, h);
+}
+
+void Renderer::trimMemory(Trim level) {
+  switch (level) {
+    case Trim::Light: cache_.trimTo(cache_.bytes() / 2); break;
+    case Trim::Moderate: cache_.clear(); break;
+    case Trim::Critical: {
+      cache_.clear();
+      std::lock_guard<std::mutex> lock(planeMutex_);
+      planeCache_.clear();
+      break;
+    }
+  }
 }
 
 }  // namespace lightspot

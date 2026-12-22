@@ -273,3 +273,50 @@ TEST(auto_exposure_does_not_blow_out_a_bright_background) {   // found on a real
   const Operation* ev = find(dimPreset, "exposure");
   EXPECT(ev != nullptr && ev->params["ev"].number() > 0.3);
 }
+
+#include "filters/creative.h"
+
+TEST(blemish_detection_finds_dust_on_a_sky_and_ignores_texture_and_lines) {
+  const int W = 900, H = 600;
+  struct Dot { int x, y, r; };
+  const std::vector<Dot> dust = {{150, 120, 5}, {420, 300, 7}, {700, 180, 4}, {300, 480, 6}, {800, 500, 5}};
+  auto sky = [&](int x, int y) { return 0.35f + 0.25f * float(y) / H + 0.05f * float(x) / W; };
+  auto noise = [&](int x, int y) { uint32_t h = uint32_t(x) * 2654435761u ^ uint32_t(y) * 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16; return (h & 1023) / 1023.0f - 0.5f; };
+  ImagePtr src = makeWorking(W, H, [&](int x, int y, float* p) {
+    float e = sky(x, y) + 0.004f * noise(x, y);
+    for (const Dot& d : dust) { const float dist = std::hypot(float(x - d.x), float(y - d.y)); if (dist < d.r) e -= 0.12f * (1.0f - 0.4f * dist / d.r); }
+    if (y > 50 && y < 53 && x > 500 && x < 800) e -= 0.15f;                                  // a thin dark line: a hair, not dust
+    if (x > 20 && x < 140 && y > 380 && y < 520) e += 0.12f * noise(x / 3, y / 3) * 2;       // foliage-like texture
+    p[0] = p[1] = p[2] = srgbToLinear(std::clamp(e, 0.0f, 1.0f));
+  });
+  auto found = detectBlemishes(*src);
+  EXPECT(found.ok());
+  int hits = 0;
+  for (const Dot& d : dust)
+    for (const BlemishSpot& s : found.value())
+      if (std::hypot(s.x * W - d.x, s.y * H - d.y) < 4.0 && s.radius * W >= d.r * 0.8) { ++hits; break; }
+  int falsePositives = int(found.value().size()) - hits;
+  std::printf("    found %zu spots: %d of 5 dust spots, %d other\n", found.value().size(), hits, falsePositives);
+  EXPECT(hits >= 5);
+  EXPECT(falsePositives <= 1);
+  // Healing exactly those spots removes the dust.
+  std::vector<HealSpot> heal;
+  for (const BlemishSpot& s : found.value()) { HealSpot h; h.x = s.x; h.y = s.y; h.radius = s.radius; heal.push_back(h); }
+  auto healed = applyHeal(*src, heal);
+  EXPECT(healed.ok());
+  for (const Dot& d : dust) {
+    const double before = linearToSrgb(px(*src, d.x, d.y)[1]), after = linearToSrgb(px(*healed.value(), d.x, d.y)[1]), want = sky(d.x, d.y);
+    EXPECT(std::fabs(after - want) < std::fabs(before - want) * 0.3);
+  }
+  // A clean, noisy-free image yields nothing; pure texture yields (almost) nothing; the bright option finds bright specks only when asked.
+  ImagePtr clean = makeWorking(W, H, [&](int x, int y, float* p) { p[0] = p[1] = p[2] = srgbToLinear(sky(x, y)); });
+  EXPECT(detectBlemishes(*clean).value().empty());
+  ImagePtr texture = makeWorking(W, H, [&](int x, int y, float* p) { p[0] = p[1] = p[2] = srgbToLinear(std::clamp(0.5f + 0.15f * noise(x / 2, y / 2), 0.0f, 1.0f)); });
+  EXPECT(detectBlemishes(*texture).value().size() <= 3);
+  ImagePtr bright = makeWorking(W, H, [&](int x, int y, float* p) { const float e = sky(x, y) + (std::hypot(float(x - 450), float(y - 300)) < 5 ? 0.15f : 0.0f); p[0] = p[1] = p[2] = srgbToLinear(std::clamp(e, 0.0f, 1.0f)); });
+  EXPECT(detectBlemishes(*bright).value().empty());
+  BlemishOptions both; both.bright = true;
+  EXPECT_EQ(detectBlemishes(*bright, both).value().size(), size_t(1));
+  // Tiny images are fine.
+  EXPECT(detectBlemishes(*makeWorking(8, 8, [](int, int, float* p) { p[0] = p[1] = p[2] = 0.5f; })).ok());
+}

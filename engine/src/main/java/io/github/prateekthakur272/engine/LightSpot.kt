@@ -97,12 +97,32 @@ class LightSpotImage internal constructor(handle: Long) : Closeable {
     fun detectHorizon(): HorizonSuggestion? =
         native.detectHorizon(handle).let { if (it[0] > 0.5f) HorizonSuggestion(it[1], it[2]) else null }
 
+    /**
+     * Finds sensor dust and blemishes: small isolated spots that stand out from their surroundings. Returns the `spots` array of a
+     * `heal` operation (each spot: x, y, radius as fractions of the picture, plus `strength`), strongest first, or "[]".
+     * Use [dark]/[bright] to choose which polarity to look for; [sensitivity] 0..100 trades missed spots for false ones.
+     */
+    fun detectBlemishesJson(sensitivity: Float = 50f, maxRadius: Float = 0.012f, dark: Boolean = true, bright: Boolean = false, maxSpots: Int = 40): String =
+        org.json.JSONObject(native.detectBlemishes(handle, sensitivity, maxRadius, (if (dark) 1 else 0) or (if (bright) 2 else 0), maxSpots))
+            .getJSONArray("spots").toString()
+
     fun toBitmap(): Bitmap =
         Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { copyTo(it) }
 
     override fun close() = h.close()
 
     companion object {
+        /**
+         * Exposure fusion: merges a bracket (2 to 9 photos of the same size, any order) into one picture that keeps the detail of
+         * the dark and the bright parts. No exposure metadata is needed. With [align] on, small hand-held shifts (up to about
+         * 30 px) are corrected first. The weights favour contrast, saturation and well exposed pixels; raise one to emphasise it.
+         */
+        fun fuseExposures(
+            images: List<LightSpotImage>, align: Boolean = true, contrast: Float = 1f, saturation: Float = 1f, exposure: Float = 1f,
+        ): LightSpotImage = LightSpotImage(
+            native.fuseExposures(LongArray(images.size) { images[it].handle }, if (align) 1 else 0, contrast, saturation, exposure),
+        )
+
         fun fromRgba8(pixels: ByteArray, width: Int, height: Int, strideBytes: Int = width * 4) =
             LightSpotImage(native.imageFromRgba8(pixels, width, height, strideBytes))
 
@@ -120,6 +140,20 @@ class LightSpotEngine(cacheBytes: Long = 0) : Closeable {
     }
 
     fun clearCache() = native.engineClearCache(h.handle)
+
+    /**
+     * Call from `onTrimMemory(level)` (`ComponentCallbacks2`): cuts back the render cache according to the pressure, e.g. half of it
+     * at `TRIM_MEMORY_RUNNING_LOW` (10), all of it from `TRIM_MEMORY_RUNNING_CRITICAL` (15) and `TRIM_MEMORY_UI_HIDDEN` (20), and
+     * also the region-render plane cache from `TRIM_MEMORY_BACKGROUND` (40). Nothing is lost but time: results are recomputed.
+     */
+    fun trimMemory(androidTrimLevel: Int) =
+        native.engineTrimMemory(h.handle, if (androidTrimLevel >= 40) 2 else if (androidTrimLevel >= 15) 1 else 0)
+
+    /** Bytes currently held by the render cache. */
+    val cacheBytes: Long get() = native.engineCacheBytes(h.handle)
+
+    /** Changes the render-cache budget (default 256 MiB); shrinking evicts immediately. */
+    fun setCacheBudget(bytes: Long) = native.engineSetCacheBudget(h.handle, bytes)
 
     /**
      * [maxDimension] 0 = full resolution, otherwise the longest edge of the preview. [gpu] lets per-pixel operations
@@ -195,6 +229,17 @@ class LightSpotEngine(cacheBytes: Long = 0) : Closeable {
  * [monochrome] marks black-and-white looks, and [json] is what to hand to [LightSpotCatalog.applyPreset].
  * Camera and film looks are original approximations of a stock's or picture control's character, not the manufacturers' own.
  */
+/** One adjustable parameter of an operation. [min]/[max]/[step] are set for numbers, [choices] for fixed lists of strings. */
+class ParamInfo(
+    val name: String, val label: String, val kind: String, val min: Double?, val max: Double?, val step: Double?,
+    val integer: Boolean, val default: Any, val choices: List<String>?,
+)
+
+/** One operation of the catalogue, ready to build a UI from. */
+class OperationInfo(val type: String, val label: String, val category: String, val version: Int, val imageSpecific: Boolean, val params: List<ParamInfo>)
+
+class MigrationResult(val documentJson: String, val changed: Boolean, val notes: List<String>)
+
 class Look(val name: String, val brand: String, val description: String, val monochrome: Boolean, val json: String)
 
 /** Operation catalogue and presets ("Looks"); JSON in, JSON out. */
@@ -217,6 +262,43 @@ object LightSpotCatalog {
     /** Every operation: `[{"type","version","tileable","imageSpecific","defaults":{...}}]`. */
     fun operationsJson(): String = native.operationsJson()
 
+    /**
+     * The operations as typed objects, with everything needed to build the editing UI: label, category and, for each parameter,
+     * its range, step, default and (for fixed lists) the allowed choices. Ranges are what the engine really clamps to.
+     */
+    fun operations(): List<OperationInfo> {
+        val arr = org.json.JSONArray(operationsJson())
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val ps = o.getJSONArray("params")
+            OperationInfo(
+                type = o.getString("type"), label = o.getString("label"), category = o.getString("category"),
+                version = o.getInt("version"), imageSpecific = o.getBoolean("imageSpecific"),
+                params = List(ps.length()) { j ->
+                    val p = ps.getJSONObject(j)
+                    val choices = p.optJSONArray("choices")
+                    ParamInfo(
+                        name = p.getString("name"), label = p.getString("label"), kind = p.getString("kind"),
+                        min = if (p.has("min")) p.getDouble("min") else null, max = if (p.has("max")) p.getDouble("max") else null,
+                        step = if (p.has("step")) p.getDouble("step") else null, integer = p.optBoolean("integer"),
+                        default = p.get("default"),
+                        choices = choices?.let { c -> List(c.length()) { k -> c.getString(k) } },
+                    )
+                },
+            )
+        }
+    }
+
+    /**
+     * Brings an edit document saved by an older engine up to the current operation versions. Rendering does this on the fly,
+     * so old documents always render; call this to rewrite what you store. Returns the new document.
+     */
+    fun migrate(editJson: String): MigrationResult {
+        val o = org.json.JSONObject(native.migrateDocument(editJson))
+        val notes = o.getJSONArray("notes")
+        return MigrationResult(o.getJSONObject("document").toString(), o.getBoolean("changed"), List(notes.length()) { notes.getString(it) })
+    }
+
     /** Merges one preset (an element of [looksJson]) into an edit document at [amount] 0..1. */
     fun applyPreset(editJson: String, presetJson: String, amount: Float = 1f): String =
         native.applyPreset(editJson, presetJson, amount)
@@ -235,4 +317,31 @@ object LightSpotAssets {
     fun putImage(image: LightSpotImage): String = native.assetPutImage(image.handle)
 
     fun remove(id: String): Boolean = native.assetRemove(id)
+}
+
+/**
+ * Undo / redo over edit-document snapshots (parameters only, so each step is a few kilobytes at most). Thread safe.
+ *
+ * Call [commit] after each user change. During a slider drag pass the same [coalesceKey] (for example the operation id) so the
+ * whole drag is one undo step. After [undo] or [redo], render [current].
+ */
+class EditHistory(initialJson: String, maxEntries: Int = 200) : Closeable {
+    private val h = object : Handle(native.historyCreate(initialJson, maxEntries)) {
+        override fun release(h: Long) = native.historyDestroy(h)
+    }
+
+    /** The edit document at the current point of the history. */
+    val current: String @Synchronized get() = native.historyCurrent(h.handle)
+    val canUndo: Boolean @Synchronized get() = native.historyCanUndo(h.handle)
+    val canRedo: Boolean @Synchronized get() = native.historyCanRedo(h.handle)
+    /** Number of states kept (the initial one included). */
+    val size: Int @Synchronized get() = native.historySize(h.handle)
+
+    /** Records [json] as the new state and drops the redo branch. */
+    @Synchronized fun commit(json: String, coalesceKey: String? = null) = native.historyCommit(h.handle, json, coalesceKey)
+    /** Steps back; false when there is nothing to undo. */
+    @Synchronized fun undo(): Boolean = native.historyUndo(h.handle)
+    @Synchronized fun redo(): Boolean = native.historyRedo(h.handle)
+
+    override fun close() = h.close()
 }

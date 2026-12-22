@@ -25,6 +25,9 @@
 #include "graph/assets.h"
 #include "graph/catalogue.h"
 #include "graph/edit_document.h"
+#include "filters/fusion.h"
+#include "graph/history.h"
+#include "graph/migration.h"
 #include "graph/preset.h"
 #include "graph/renderer.h"
 #include "image-io/image_io.h"
@@ -444,5 +447,104 @@ JNI_FN(jfloatArray, detectHorizon)(JNIEnv* env, jobject, jlong image) {
     if (!out) throw JavaPending{};
     env->SetFloatArrayRegion(out, 0, 3, v);
     return out;
+  });
+}
+
+// ---- Undo / redo ------------------------------------------------------------------------------
+
+EditHistory& history(jlong h) {
+  require(h != 0, "history handle is 0");
+  return *from<EditHistory>(h);
+}
+
+JNI_FN(jlong, historyCreate)(JNIEnv* env, jobject, jstring initialJson, jint maxEntries) {
+  return guarded(env, [&] {
+    require(maxEntries >= 1, "maxEntries must be >= 1");
+    return handle(new EditHistory(parseDocument(env, initialJson), static_cast<size_t>(maxEntries)));
+  });
+}
+JNI_FN(void, historyDestroy)(JNIEnv*, jobject, jlong h) { delete from<EditHistory>(h); }
+
+// Records a new state (dropping the redo branch); commits with the same non-empty coalesce key merge into one undo step.
+JNI_FN(void, historyCommit)(JNIEnv* env, jobject, jlong h, jstring json, jstring coalesceKey) {
+  guarded(env, [&] {
+    EditDocument doc = parseDocument(env, json);
+    history(h).commit(std::move(doc), coalesceKey ? str(env, coalesceKey, "") : std::string());
+  });
+}
+JNI_FN(jboolean, historyUndo)(JNIEnv* env, jobject, jlong h) { return guarded(env, [&] { return static_cast<jboolean>(history(h).undo()); }); }
+JNI_FN(jboolean, historyRedo)(JNIEnv* env, jobject, jlong h) { return guarded(env, [&] { return static_cast<jboolean>(history(h).redo()); }); }
+JNI_FN(jboolean, historyCanUndo)(JNIEnv* env, jobject, jlong h) { return guarded(env, [&] { return static_cast<jboolean>(history(h).canUndo()); }); }
+JNI_FN(jboolean, historyCanRedo)(JNIEnv* env, jobject, jlong h) { return guarded(env, [&] { return static_cast<jboolean>(history(h).canRedo()); }); }
+JNI_FN(jint, historySize)(JNIEnv* env, jobject, jlong h) { return guarded(env, [&] { return static_cast<jint>(history(h).size()); }); }
+JNI_FN(jstring, historyCurrent)(JNIEnv* env, jobject, jlong h) { return guarded(env, [&] { return jstr(env, history(h).current().serialize(0)); }); }
+
+// ---- Memory ---------------------------------------------------------------------------------
+
+// level: 0 light (keep half of the cache), 1 moderate (drop the render cache), 2 critical (also the region plane cache).
+JNI_FN(void, engineTrimMemory)(JNIEnv* env, jobject, jlong h, jint level) {
+  guarded(env, [&] {
+    renderer(h).trimMemory(level >= 2 ? Renderer::Trim::Critical : level == 1 ? Renderer::Trim::Moderate : Renderer::Trim::Light);
+  });
+}
+JNI_FN(void, engineSetCacheBudget)(JNIEnv* env, jobject, jlong h, jlong bytes) {
+  guarded(env, [&] {
+    require(bytes >= 0, "bytes must be >= 0");
+    renderer(h).setCacheBudget(static_cast<size_t>(bytes));
+  });
+}
+JNI_FN(jlong, engineCacheBytes)(JNIEnv* env, jobject, jlong h) { return guarded(env, [&] { return static_cast<jlong>(renderer(h).cache().bytes()); }); }
+
+// ---- Document migration -------------------------------------------------------------------
+
+// Returns {"document": <edit json>, "changed": bool, "notes": [..]}.
+JNI_FN(jstring, migrateDocument)(JNIEnv* env, jobject, jstring editJson) {
+  return guarded(env, [&] {
+    EditDocument doc = parseDocument(env, editJson);
+    MigrationReport report;
+    EditDocument migrated = must(migrateDocument(doc, &report));
+    Json out = Json::object();
+    out.set("document", migrated.toJson()).set("changed", report.changed);
+    Json notes = Json::array();
+    for (const auto& n : report.notes) notes.push(n);
+    out.set("notes", std::move(notes));
+    return jstr(env, out.dump());
+  });
+}
+
+// ---- Exposure fusion and blemish detection --------------------------------------------------
+
+// Merges a bracket of photos into one picture. flags: bit 0 = align. Returns a new image handle.
+JNI_FN(jlong, fuseExposures)(JNIEnv* env, jobject, jlongArray images, jint flags, jfloat contrast, jfloat saturation, jfloat exposure) {
+  return guarded(env, [&] {
+    require(images != nullptr, "images is null");
+    const jsize n = env->GetArrayLength(images);
+    require(n >= 2 && n <= 9, "fusion needs 2 to 9 images");
+    std::vector<jlong> handles(static_cast<size_t>(n));
+    env->GetLongArrayRegion(images, 0, n, handles.data());
+    std::vector<ImagePtr> frames;
+    for (jlong h : handles) frames.push_back(ImagePtr(must(toWorking(pixelsOf(asset(h))))));
+    FuseParams p;
+    p.align = (flags & 1) != 0;
+    p.contrast = contrast; p.saturation = saturation; p.exposure = exposure;
+    return handle(Asset::ofImage(ImagePtr(must(fuseExposures(frames, p)))));
+  });
+}
+
+// JSON: {"spots":[{"x","y","radius","strength"}...]}, ready to use as the "spots" of a heal operation.
+JNI_FN(jstring, detectBlemishes)(JNIEnv* env, jobject, jlong image, jfloat sensitivity, jfloat maxRadius, jint flags, jint maxSpots) {
+  return guarded(env, [&] {
+    BlemishOptions o;
+    o.sensitivity = sensitivity; o.maxRadius = maxRadius; o.dark = (flags & 1) != 0; o.bright = (flags & 2) != 0; o.maxSpots = maxSpots;
+    const auto spots = must(detectBlemishes(pixelsOf(asset(image)), o));
+    Json arr = Json::array();
+    for (const BlemishSpot& sp : spots) {
+      Json j = Json::object();
+      j.set("x", sp.x).set("y", sp.y).set("radius", sp.radius).set("strength", sp.strength);
+      arr.push(std::move(j));
+    }
+    Json out = Json::object();
+    out.set("spots", std::move(arr));
+    return jstr(env, out.dump());
   });
 }

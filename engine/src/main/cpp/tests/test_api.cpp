@@ -1,5 +1,6 @@
 // The surface the JNI layer drives: renderer, sources, encode/decode, presets, catalogue, build info.
 #include <cstring>
+#include <set>
 
 #include "base/cancel.h"
 #include "base/json.h"
@@ -117,4 +118,64 @@ TEST(api_looks_and_operations_catalogue) {
   }
   Preset bad = Preset::parse(R"({"operations":[{"type":"crop","parameters":{}}]})").take();
   EXPECT(!applyPreset(EditDocument{}, bad).ok());
+}
+
+TEST(operation_metadata_describes_every_parameter_truthfully) {
+  auto cat = Json::parse(operationsJson()).take();
+  std::set<std::string> categories;
+  int params = 0, numbers = 0;
+  for (const Json& op : cat.items()) {
+    const std::string type = op["type"].string();
+    EXPECT(!op["label"].string().empty());
+    EXPECT(!op["category"].string().empty());
+    categories.insert(op["category"].string());
+    EXPECT(op["category"].string() != "Other");   // every operation has been given a place in the UI
+    const OperationDef* def = OperationRegistry::builtin().find(type);
+    auto defaults = def->normalize(Json::object()).take();
+    EXPECT_EQ(op["params"].items().size(), defaults.members().size());   // every parameter is described, none invented
+    for (const Json& pj : op["params"].items()) {
+      ++params;
+      const std::string key = pj["name"].string();
+      EXPECT(!pj["label"].string().empty());
+      EXPECT(pj["default"].dump() == defaults[key].dump());
+      if (pj["kind"].string() == "number") {
+        ++numbers;
+        const double lo = pj["min"].number(), hi = pj["max"].number(), d = pj["default"].number();
+        EXPECT(lo <= d && d <= hi);
+        EXPECT(pj["step"].number() > 0);
+        // The advertised range is exactly what the engine accepts: the ends survive normalization, beyond them is clamped.
+        for (auto [probe, expected] : {std::pair<double, double>{lo, lo}, {hi, hi}, {lo - 1000, lo}, {hi + 1000, hi}}) {
+          Json in = Json::object(); in.set(key, probe);
+          auto n = def->normalize(in);
+          EXPECT(n.ok());
+          if (n) EXPECT_NEAR(n.value()[key].number(), expected, 1e-6);
+        }
+      } else if (pj["kind"].string() == "string") {
+        // A choice list must be complete and honest: each choice survives, anything else falls back to the first.
+        if (pj["choices"].isArray()) {
+          EXPECT(!pj["choices"].items().empty());
+          for (const Json& c : pj["choices"].items()) {
+            Json in = Json::object(); in.set(key, c.string());
+            auto n = def->normalize(in);
+            EXPECT(n.ok());
+            if (n) EXPECT_EQ(n.value()[key].string(), c.string());
+          }
+          Json bogus = Json::object(); bogus.set(key, std::string("definitely-not-a-choice"));
+          auto b = def->normalize(bogus);   // rejected, or replaced by the first choice: never passed through
+          EXPECT(!b.ok() || b.value()[key].string() == pj["choices"].items()[0].string());
+        } else if (type != "lut" && type != "overlay") {
+          std::printf("    %s.%s is a string with no choice list\n", type.c_str(), key.c_str());
+          EXPECT(false);
+        }
+      }
+    }
+  }
+  EXPECT(categories.size() >= 7);
+  std::printf("    %d parameters (%d numeric) across %zu operations\n", params, numbers, cat.items().size());
+  EXPECT(params > 150 && numbers > 130);
+  // A couple of known facts, to catch a probe that went wrong.
+  for (const Json& op : cat.items()) {
+    if (op["type"].string() == "exposure") { const Json& p = op["params"].items()[0]; EXPECT_EQ(p["min"].number(), -5.0); EXPECT_EQ(p["max"].number(), 5.0); EXPECT_EQ(p["label"].string(), std::string("Exposure (EV)")); }
+    if (op["type"].string() == "black-white") { bool sawFilter = false; for (const Json& p : op["params"].items()) if (p["name"].string() == "filter") sawFilter = p["choices"].items().size() == 6; EXPECT(sawFilter); }
+  }
 }

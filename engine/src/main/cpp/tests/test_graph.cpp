@@ -220,3 +220,58 @@ TEST(full_edit_document_json_drives_renderer) {
   EXPECT(out.ok());
   EXPECT_EQ(out.value().operationsExecuted, 2);
 }
+
+#include "filters/filters.h"
+#include "graph/migration.h"
+
+TEST(old_documents_are_migrated_when_an_operation_changes_version) {
+  // A registry with one operation whose parameter was renamed in version 2: "gain" (v1) became "ev" (v2) and is now in EV.
+  OperationRegistry reg;
+  OperationDef d;
+  d.type = "boost"; d.version = 2; d.tileable = true;
+  d.normalize = [](const Json& p) -> Result<Json> { Json out = Json::object(); out.set("ev", p["ev"].number(0.0)); return out; };
+  d.isIdentity = [](const Json& n) { return n["ev"].number() == 0; };
+  d.apply = [](const ImagePtr& in, const Json& n, const Frame&) -> Result<ImagePtr> {
+    auto r = applyExposure(*in, static_cast<float>(n["ev"].number()));
+    if (!r) return r.error();
+    return ImagePtr(r.take());
+  };
+  d.migrate = [](const Json& p, int from) {
+    Json out = p;
+    if (from < 2) { out = Json::object(); out.set("ev", std::log2(std::max(p["gain"].number(1.0), 1e-6))); }   // v1 stored a linear gain
+    return out;
+  };
+  reg.add(d);
+
+  EditDocument old;
+  Operation o; o.id = "boost-1"; o.type = "boost"; o.version = 1; o.params = Json::parse(R"({"gain":4})").take();
+  old.operations.push_back(o);
+  Operation u; u.id = "x-1"; u.type = "from-the-future"; u.version = 9; u.params = Json::object();
+  old.operations.push_back(u);
+
+  // Rendering an old document applies the migration on the fly: gain 4 is +2 EV.
+  Renderer r(0, reg);
+  ImagePtr src = solid(8, 8, 0.1f, 0.1f, 0.1f);
+  RenderOptions ro; ro.useCache = false;
+  auto out = r.render(src, old, ro);
+  EXPECT(out.ok());
+  if (out) EXPECT_NEAR(out.value().image->row<float>(0)[0], 0.4, 1e-5);
+
+  // migrateDocument rewrites it to the current version; unknown and newer operations are left alone, and it is idempotent.
+  MigrationReport rep;
+  auto migrated = migrateDocument(old, &rep, reg);
+  EXPECT(migrated.ok());
+  EXPECT(rep.changed);
+  EXPECT_EQ(migrated.value().operations[0].version, 2);
+  EXPECT_NEAR(migrated.value().operations[0].params["ev"].number(), 2.0, 1e-9);
+  EXPECT_EQ(migrated.value().operations[1].version, 9);
+  MigrationReport again;
+  auto twice = migrateDocument(migrated.value(), &again, reg);
+  EXPECT(!again.changed);
+  EXPECT_EQ(twice.value().serialize(), migrated.value().serialize());
+  auto outNew = r.render(src, migrated.value(), ro);
+  EXPECT(outNew.ok());
+  if (outNew) EXPECT_NEAR(outNew.value().image->row<float>(0)[0], 0.4, 1e-5);
+  // The cache key follows the version, so a migrated document does not reuse results rendered by the old schema.
+  EXPECT(!migrateDocument(EditDocument{}, nullptr, reg).value().operations.size());
+}

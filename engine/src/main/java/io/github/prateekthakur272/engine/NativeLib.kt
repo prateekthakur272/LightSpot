@@ -66,6 +66,24 @@ class NativeLib {
 
     /** `floatArrayOf(found 0|1, straighten angle in degrees, confidence 0..1)`. */
     external fun detectHorizon(image: Long): FloatArray
+    external fun fuseExposures(images: LongArray, flags: Int, contrast: Float, saturation: Float, exposure: Float): Long
+    external fun detectBlemishes(image: Long, sensitivity: Float, maxRadius: Float, flags: Int, maxSpots: Int): String
+
+    external fun engineTrimMemory(engine: Long, level: Int)
+    external fun engineSetCacheBudget(engine: Long, bytes: Long)
+    external fun engineCacheBytes(engine: Long): Long
+
+    external fun migrateDocument(editJson: String): String
+
+    external fun historyCreate(initialJson: String, maxEntries: Int): Long
+    external fun historyDestroy(history: Long)
+    external fun historyCommit(history: Long, json: String, coalesceKey: String?)
+    external fun historyUndo(history: Long): Boolean
+    external fun historyRedo(history: Long): Boolean
+    external fun historyCanUndo(history: Long): Boolean
+    external fun historyCanRedo(history: Long): Boolean
+    external fun historySize(history: Long): Int
+    external fun historyCurrent(history: Long): String
 
     /** Registers a .cube LUT; returns the asset id for the `lut` operation. */
     external fun assetPutLut(cubeText: String): String

@@ -267,7 +267,8 @@ TEST(halation_glows_around_bright_areas_in_the_chosen_colour) {
   EXPECT(px(*run("halation", R"({"amount":100,"threshold":90})", src), 232, 150)[0] < beside[0]);
   EXPECT(px(*run("halation", R"({"amount":100,"threshold":60,"radius":100})", src), 280, 150)[0] > px(*run("halation", R"({"amount":100,"threshold":60,"radius":10})", src), 280, 150)[0]);
   // The hue picks the glow colour.
-  const float* blue = px(*run("halation", R"({"amount":100,"threshold":60,"hue":220,"saturation":100})", src), 232, 150);
+  ImagePtr blueGlow = run("halation", R"({"amount":100,"threshold":60,"hue":220,"saturation":100})", src);
+  const float* blue = px(*blueGlow, 232, 150);
   EXPECT(blue[2] > blue[0]);
 }
 
