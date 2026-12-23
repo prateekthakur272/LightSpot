@@ -1,7 +1,7 @@
 # Releasing
 
 Releases are built by [`.github/workflows/release.yml`](../.github/workflows/release.yml) when you push a version tag.
-It runs unit tests, builds a **signed APK and AAB**, verifies the signature, and publishes a GitHub Release with
+It runs unit tests, builds a **signed APK**, verifies the signature, and publishes a GitHub Release with
 generated notes, SHA-256 checksums and the R8 mapping file.
 
 ## One-time setup
@@ -34,7 +34,7 @@ git push origin v1.0.0
 
 - `v1.0.0` is published as a normal release; a tag with a hyphen, like `v1.0.0-beta.1`, is marked **pre-release**.
 - `versionName` is the tag without the leading `v`. `versionCode` is the workflow run number, which always increases.
-- Assets: `LightSpot-<tag>.apk`, `LightSpot-<tag>.aab`, `mapping-<tag>.txt`, `SHA256SUMS.txt`.
+- Assets: `LightSpot-<tag>.apk`, `mapping-<tag>.txt`, `SHA256SUMS.txt`.
 
 Keep the mapping file for each release to deobfuscate crash stack traces.
 

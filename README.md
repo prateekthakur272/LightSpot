@@ -96,7 +96,7 @@ Kotlin · Jetpack Compose (Material 3) · C++20 (`:engine`) · JNI · Vulkan Com
 ## Continuous integration
 
 Every push and pull request runs host C++20 engine tests, Android unit tests, lint and a debug build via
-[GitHub Actions](.github/workflows/ci.yml). No secrets are needed. Pushing a `v*` tag builds a signed release APK/AAB
+[GitHub Actions](.github/workflows/ci.yml). No secrets are needed. Pushing a `v*` tag builds a signed release APK
 and publishes it to GitHub Releases ([how](docs/releasing.md)).
 
 ## License
