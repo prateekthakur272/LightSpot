@@ -63,14 +63,14 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest :engine:testDebugUnitTest --stacktrace
 
-      - name: Build signed APK and AAB
+      - name: Build signed APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: >
-          ./gradlew :app:assembleRelease :app:bundleRelease --stacktrace
+          ./gradlew :app:assembleRelease --stacktrace
           -PversionName=${{ steps.version.outputs.name }}
           -PversionCode=${{ steps.version.outputs.code }}
 
@@ -78,7 +78,6 @@ jobs:
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/*.apk "dist/LightSpot-${TAG}.apk"
-          cp app/build/outputs/bundle/release/*.aab "dist/LightSpot-${TAG}.aab"
           if [ -f app/build/outputs/mapping/release/mapping.txt ]; then
             cp app/build/outputs/mapping/release/mapping.txt "dist/mapping-${TAG}.txt"
           fi
