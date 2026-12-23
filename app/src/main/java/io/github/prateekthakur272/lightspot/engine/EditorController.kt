@@ -18,8 +18,10 @@ import io.github.prateekthakur272.engine.LightSpotEngine
 import io.github.prateekthakur272.engine.LightSpotImage
 import io.github.prateekthakur272.engine.Look
 import io.github.prateekthakur272.engine.OperationInfo
+import io.github.prateekthakur272.lightspot.data.AppSettings
 import io.github.prateekthakur272.lightspot.data.EditProject
 import io.github.prateekthakur272.lightspot.data.ProjectStore
+import io.github.prateekthakur272.lightspot.data.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,10 +89,11 @@ data class EditorUiState(
 class EditorController(
     private val context: Context,
     private val store: ProjectStore,
+    private val settingsStore: SettingsStore,
 ) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val renderExecutor = Executors.newSingleThreadExecutor()
-    private val engine = LightSpotEngine()
+    private val engine = LightSpotEngine(settingsStore.settings.value.cacheBudgetBytes)
 
     private var source: LightSpotImage? = null
     private var history: EditHistory? = null
@@ -123,6 +126,16 @@ class EditorController(
 
     fun trimMemory(level: Int) {
         runCatching { engine.trimMemory(level) }
+    }
+
+    val cacheBytesUsed: Long get() = runCatching { engine.cacheBytes }.getOrDefault(0L)
+
+    fun applySettings(settings: AppSettings) {
+        runCatching { engine.setCacheBudget(settings.cacheBudgetBytes) }
+    }
+
+    fun clearCache() {
+        runCatching { engine.clearCache() }
     }
 
     fun openFromUri(uri: Uri) {
@@ -211,6 +224,7 @@ class EditorController(
                 originalBitmap = originalBitmap,
                 histogram = curHist,
                 editJson = project.editJson,
+                showHistogram = settingsStore.settings.value.showHistogramByDefault,
                 canUndo = false,
                 canRedo = false,
                 warnings = emptyList(),
@@ -459,8 +473,8 @@ class EditorController(
                     val token = CancelToken()
                     activeCancel.set(token)
                     try {
-                        // Fast interactive proxy while dragging; sharp 1280px preview on release/settle.
-                        val maxDim = if (req.interactive) 640 else 1280
+                        val curSettings = settingsStore.settings.value
+                        val maxDim = if (req.interactive) curSettings.interactivePreviewPx else 1280
                         val start = System.currentTimeMillis()
                         val res = engine.render(
                             source = src,
@@ -468,7 +482,7 @@ class EditorController(
                             maxDimension = maxDim,
                             useCache = true,
                             cancel = token,
-                            gpu = GpuMode.AUTO,
+                            gpu = curSettings.gpuMode,
                         )
                         val elapsed = System.currentTimeMillis() - start
                         // Always display every completed frame so the preview visibly updates live during drags.

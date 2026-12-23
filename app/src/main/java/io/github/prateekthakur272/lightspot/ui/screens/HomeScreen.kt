@@ -74,6 +74,7 @@ fun HomeScreen(
     errorMessage: String?,
     onPickPhoto: () -> Unit,
     onOpenRawOrFile: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenProject: (EditProject) -> Unit,
     onDeleteProject: (EditProject) -> Unit,
     onDismissError: () -> Unit,
@@ -103,6 +104,15 @@ fun HomeScreen(
                             fontSize = 11.sp,
                         )
                     }
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = AppIcons.Settings,
+                            contentDescription = "Settings",
+                            tint = DarkroomTextSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))

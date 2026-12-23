@@ -63,6 +63,7 @@ import io.github.prateekthakur272.engine.AutoAdjust
 import io.github.prateekthakur272.engine.Look
 import io.github.prateekthakur272.engine.OperationInfo
 import io.github.prateekthakur272.engine.ParamInfo
+import io.github.prateekthakur272.lightspot.data.AppSettings
 import io.github.prateekthakur272.lightspot.engine.EditDocumentHelper
 import io.github.prateekthakur272.lightspot.engine.EditorUiState
 import io.github.prateekthakur272.lightspot.engine.ExportSettings
@@ -99,6 +100,7 @@ private val CanvasMatte = Color(0xFF080809)
 @Composable
 fun EditorScreen(
     state: EditorUiState,
+    settings: AppSettings = AppSettings(),
     onBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -734,6 +736,7 @@ fun EditorScreen(
             isExporting = state.isExporting,
             exportProgress = state.exportProgress,
             exportStatus = state.exportStatus,
+            defaults = settings,
             useDialog = isWideScreen,
             onExport = onExport,
             onDismiss = {

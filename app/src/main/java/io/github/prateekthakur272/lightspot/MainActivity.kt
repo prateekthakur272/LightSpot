@@ -14,19 +14,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import io.github.prateekthakur272.lightspot.data.EditProject
 import io.github.prateekthakur272.lightspot.data.ProjectStore
+import io.github.prateekthakur272.lightspot.data.SettingsStore
 import io.github.prateekthakur272.lightspot.engine.EditorController
 import io.github.prateekthakur272.lightspot.ui.screens.EditorScreen
 import io.github.prateekthakur272.lightspot.ui.screens.HomeScreen
+import io.github.prateekthakur272.lightspot.ui.screens.LicensesScreen
+import io.github.prateekthakur272.lightspot.ui.screens.SettingsScreen
 import io.github.prateekthakur272.lightspot.ui.theme.LightSpotTheme
 
 class MainActivity : ComponentActivity(), ComponentCallbacks2 {
     private lateinit var store: ProjectStore
+    private lateinit var settingsStore: SettingsStore
     private lateinit var controller: EditorController
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,12 +39,17 @@ class MainActivity : ComponentActivity(), ComponentCallbacks2 {
         enableEdgeToEdge()
 
         store = ProjectStore(applicationContext)
-        controller = EditorController(applicationContext, store)
+        settingsStore = SettingsStore(applicationContext)
+        controller = EditorController(applicationContext, store, settingsStore)
 
         setContent {
             LightSpotTheme {
                 val state by controller.state.collectAsState()
+                val settings by settingsStore.settings.collectAsState()
                 var projects by remember { mutableStateOf(store.listProjects()) }
+                var showSettings by remember { mutableStateOf(false) }
+                var showLicenses by remember { mutableStateOf(false) }
+                var cacheBytes by remember { mutableLongStateOf(0L) }
                 val inEditor = state.project != null
 
                 fun refreshProjects() {
@@ -62,6 +72,14 @@ class MainActivity : ComponentActivity(), ComponentCallbacks2 {
                     }
                 }
 
+                BackHandler(enabled = showLicenses && !inEditor) {
+                    showLicenses = false
+                }
+
+                BackHandler(enabled = showSettings && !showLicenses && !inEditor) {
+                    showSettings = false
+                }
+
                 BackHandler(enabled = inEditor) {
                     controller.closeSession()
                     refreshProjects()
@@ -72,9 +90,10 @@ class MainActivity : ComponentActivity(), ComponentCallbacks2 {
                         .fillMaxSize()
                         .safeDrawingPadding(),
                 ) {
-                    if (inEditor) {
-                        EditorScreen(
+                    when {
+                        inEditor -> EditorScreen(
                             state = state,
+                            settings = settings,
                             onBack = {
                                 controller.closeSession()
                                 refreshProjects()
@@ -105,8 +124,24 @@ class MainActivity : ComponentActivity(), ComponentCallbacks2 {
                             onClearExportStatus = { controller.clearExportStatus() },
                             onDismissMessage = { controller.clearMessage() },
                         )
-                    } else {
-                        HomeScreen(
+                        showLicenses -> LicensesScreen(
+                            onBack = { showLicenses = false },
+                        )
+                        showSettings -> SettingsScreen(
+                            settings = settings,
+                            cacheBytesUsed = cacheBytes,
+                            onUpdate = { transform ->
+                                settingsStore.update(transform)
+                                controller.applySettings(settingsStore.settings.value)
+                            },
+                            onClearCache = {
+                                controller.clearCache()
+                                cacheBytes = controller.cacheBytesUsed
+                            },
+                            onOpenLicenses = { showLicenses = true },
+                            onBack = { showSettings = false },
+                        )
+                        else -> HomeScreen(
                             projects = projects,
                             store = store,
                             isLoading = state.isLoading,
@@ -118,6 +153,10 @@ class MainActivity : ComponentActivity(), ComponentCallbacks2 {
                             },
                             onOpenRawOrFile = {
                                 filePicker.launch(arrayOf("*/*"))
+                            },
+                            onOpenSettings = {
+                                cacheBytes = controller.cacheBytesUsed
+                                showSettings = true
                             },
                             onOpenProject = { project: EditProject ->
                                 controller.openProject(project)

@@ -278,6 +278,28 @@ object AppIcons {
         }
     }
 
+    val Settings: ImageVector by lazy {
+        icon("Settings") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 9f); arcTo(3f, 3f, 0f, true, true, 11.99f, 9f)
+                moveTo(12f, 3f); lineTo(12f, 5.2f)
+                moveTo(12f, 18.8f); lineTo(12f, 21f)
+                moveTo(3f, 12f); lineTo(5.2f, 12f)
+                moveTo(18.8f, 12f); lineTo(21f, 12f)
+                moveTo(5.6f, 5.6f); lineTo(7.2f, 7.2f)
+                moveTo(16.8f, 16.8f); lineTo(18.4f, 18.4f)
+                moveTo(18.4f, 5.6f); lineTo(16.8f, 7.2f)
+                moveTo(7.2f, 16.8f); lineTo(5.6f, 18.4f)
+                moveTo(12f, 5.5f); arcTo(6.5f, 6.5f, 0f, true, true, 11.99f, 5.5f)
+            }
+        }
+    }
+
     val DragHandle: ImageVector by lazy {
         icon("DragHandle") {
             path(

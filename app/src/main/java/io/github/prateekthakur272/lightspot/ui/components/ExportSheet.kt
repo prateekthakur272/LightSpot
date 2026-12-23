@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.prateekthakur272.engine.ImageFormat
+import io.github.prateekthakur272.lightspot.data.AppSettings
 import io.github.prateekthakur272.lightspot.engine.ExportSettings
 import io.github.prateekthakur272.lightspot.ui.theme.DarkroomAccent
 import io.github.prateekthakur272.lightspot.ui.theme.DarkroomBackground
@@ -62,16 +63,17 @@ fun ExportSheet(
     isExporting: Boolean,
     exportProgress: Float,
     exportStatus: String?,
+    defaults: AppSettings = AppSettings(),
     useDialog: Boolean = false,
     onExport: (ExportSettings) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var format by remember { mutableStateOf(ImageFormat.JPEG) }
-    var quality by remember { mutableIntStateOf(92) }
-    var maxDimension by remember { mutableIntStateOf(0) }
-    var displayP3 by remember { mutableStateOf(false) }
-    var keepMetadata by remember { mutableStateOf(true) }
-    var stripLocation by remember { mutableStateOf(false) }
+    var format by remember { mutableStateOf(defaults.defaultExportFormat) }
+    var quality by remember { mutableIntStateOf(defaults.defaultJpegQuality) }
+    var maxDimension by remember { mutableIntStateOf(defaults.defaultExportMaxDimension) }
+    var displayP3 by remember { mutableStateOf(defaults.defaultDisplayP3) }
+    var keepMetadata by remember { mutableStateOf(defaults.defaultKeepMetadata) }
+    var stripLocation by remember { mutableStateOf(defaults.defaultStripLocation) }
 
     val summary = buildString {
         append(if (format == ImageFormat.PNG) "PNG" else "JPEG $quality%")
