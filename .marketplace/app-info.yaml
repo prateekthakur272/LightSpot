@@ -8,7 +8,7 @@ tagline: A professional, offline Android photo editor combining Lightroom and Sn
 description: |
   LightSpot is a native, 100% offline Android photo editor powered by a custom
   C++20 linear-light RGBA32F editing engine and a Jetpack Compose UI tailored
-  for phones, tablets and desktop windows. No cloud, no accounts, no ads and
+  for mobile, tablets and Googlebooks. No cloud, no accounts, no ads and
   no subscriptions.
 
   Edit JPEG, PNG, WebP, HEIC and camera RAW files (DNG, CR2, NEF, ARW, RW2 and

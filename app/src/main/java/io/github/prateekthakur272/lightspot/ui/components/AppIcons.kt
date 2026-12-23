@@ -300,6 +300,29 @@ object AppIcons {
         }
     }
 
+    val BugReport: ImageVector by lazy {
+        icon("BugReport") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(9f, 7f); curveTo(9f, 5.3f, 10.3f, 4f, 12f, 4f); curveTo(13.7f, 4f, 15f, 5.3f, 15f, 7f)
+                moveTo(7f, 9.5f); lineTo(17f, 9.5f); lineTo(16.5f, 15.5f)
+                curveTo(16.3f, 18f, 14.3f, 20f, 12f, 20f)
+                curveTo(9.7f, 20f, 7.7f, 18f, 7.5f, 15.5f); close()
+                moveTo(12f, 9.5f); lineTo(12f, 20f)
+                moveTo(4f, 9f); lineTo(7f, 10.5f)
+                moveTo(20f, 9f); lineTo(17f, 10.5f)
+                moveTo(3.5f, 14f); lineTo(7.2f, 14f)
+                moveTo(20.5f, 14f); lineTo(16.8f, 14f)
+                moveTo(4.5f, 19f); lineTo(7.8f, 17f)
+                moveTo(19.5f, 19f); lineTo(16.2f, 17f)
+            }
+        }
+    }
+
     val DragHandle: ImageVector by lazy {
         icon("DragHandle") {
             path(

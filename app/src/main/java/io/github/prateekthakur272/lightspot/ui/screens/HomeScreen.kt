@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,7 +38,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +84,8 @@ fun HomeScreen(
     onDeleteProject: (EditProject) -> Unit,
     onDismissError: () -> Unit,
 ) {
+    var showImportMenu by remember { mutableStateOf(false) }
+
     Scaffold(
         containerColor = DarkroomBackground,
         topBar = {
@@ -87,73 +94,104 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(60.dp)
-                        .padding(horizontal = 18.dp),
+                        .padding(start = 18.dp, end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                    ) {
                         Text(
                             text = "LIGHTSPOT",
                             color = DarkroomAccent,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.8.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Offline Darkroom • RAW & Film",
+                            text = "Offline Darkroom",
                             color = DarkroomTextTertiary,
                             fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(DarkroomBackground)
+                            .border(1.dp, DarkroomBorder, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenSettings),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
                             imageVector = AppIcons.Settings,
                             contentDescription = "Settings",
                             tint = DarkroomTextSecondary,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(DarkroomBackground)
-                            .border(1.dp, DarkroomBorder, RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenRawOrFile)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Folder,
-                            contentDescription = "Open RAW or file",
-                            tint = DarkroomTextSecondary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "RAW",
-                            color = DarkroomTextSecondary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = onPickPhoto,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = DarkroomAccent,
-                            contentColor = DarkroomBackground,
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier.height(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text("Import", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Box {
+                        Button(
+                            onClick = { showImportMenu = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DarkroomAccent,
+                                contentColor = DarkroomBackground,
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text("Import", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        }
+                        DropdownMenu(
+                            expanded = showImportMenu,
+                            onDismissRequest = { showImportMenu = false },
+                            containerColor = DarkroomSurfaceElevated,
+                            border = BorderStroke(1.dp, DarkroomBorder),
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("Library", color = DarkroomTextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                                        Text("Photos & RAW from gallery", color = DarkroomTextTertiary, fontSize = 10.5.sp)
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(AppIcons.Frame, contentDescription = null, tint = DarkroomAccent, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showImportMenu = false
+                                    onPickPhoto()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("Files", color = DarkroomTextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                                        Text("Browse photos & RAW files", color = DarkroomTextTertiary, fontSize = 10.5.sp)
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(AppIcons.Folder, contentDescription = null, tint = DarkroomAccent, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showImportMenu = false
+                                    onOpenRawOrFile()
+                                },
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(color = DarkroomBorder, thickness = 1.dp)
@@ -323,9 +361,9 @@ private fun EmptyGalleryState(
                     ),
                     shape = RoundedCornerShape(9.dp),
                 ) {
-                    Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Icon(AppIcons.Frame, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Pick Photo", fontWeight = FontWeight.SemiBold)
+                    Text("Library", fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(
                     onClick = onOpenRawOrFile,
@@ -334,7 +372,7 @@ private fun EmptyGalleryState(
                 ) {
                     Icon(AppIcons.Folder, contentDescription = null, tint = DarkroomTextPrimary, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Open RAW", color = DarkroomTextPrimary)
+                    Text("Files", color = DarkroomTextPrimary)
                 }
             }
         }

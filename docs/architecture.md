@@ -70,4 +70,4 @@ See [engine/src/main/cpp/README.md](../engine/src/main/cpp/README.md) for deep t
 |---|---|---|
 | `< 600 dp` | Mobile Snapseed-style fixed-preview editor (`LOOKS` / `TOOLS` / `EXPORT`) | `ModalBottomSheet` |
 | `600–1023 dp` | Tablet studio (`Canvas | Adjustments 336 dp | Tools rail 96 dp`) | Centered `Dialog` |
-| `>= 1024 dp` | Desktop studio (`Canvas + status strip | Adjustments 392 dp | Tools rail 112 dp`) | Centered `Dialog` |
+| `>= 1024 dp` | Googlebook studio (`Canvas + status strip | Adjustments 392 dp | Tools rail 112 dp`) | Centered `Dialog` |

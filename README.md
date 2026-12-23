@@ -1,6 +1,6 @@
 # LightSpot
 
-A professional, **100% offline** Android photo editor combining workflows from **Lightroom** and **Snapseed**, powered by a custom C++20 linear-light RGBA32F editing engine (`:engine`) with Jetpack Compose UI (`:app`) tailored for phones, tablets, and desktop windows.
+A professional, **100% offline** Android photo editor combining workflows from **Lightroom** and **Snapseed**, powered by a custom C++20 linear-light RGBA32F editing engine (`:engine`) with Jetpack Compose UI (`:app`) tailored for **mobile, tablets, and Googlebooks**.
 
 No cloud required, no accounts, no subscriptions, and full non-destructive editing for **JPEG, PNG, WebP, HEIC, and camera RAW (DNG, CR2, NEF, ARW, RW2, …)**.
 
@@ -20,7 +20,7 @@ No cloud required, no accounts, no subscriptions, and full non-destructive editi
 - **Layers / Edit stack**: view, bypass (eye toggle), delete, tap-to-edit, and **drag-to-reorder** layers vertically with an anchored `Original` base layer.
 - **Adaptive pro layouts**:
   - **Mobile (`< 600 dp`)**: Snapseed-style fixed-preview editor (`LOOKS` / `TOOLS` / `EXPORT`) with bottom sheets and hold-to-compare.
-  - **Tablet & Desktop (`>= 600 dp`)**: calibrated Capture One / DaVinci Resolve-style darkroom studio with a matte viewport, persistent **RGB + Luma Histogram**, separated **Adjustments Panel** + **Tools Panel**, centered utility dialogs, bottom status strip, and keyboard shortcuts (`⌘Z`, `⌘⇧Z`, `⌘E`, `\`, `0`).
+  - **Tablets & Googlebooks (`>= 600 dp`)**: calibrated Capture One / DaVinci Resolve-style darkroom studio with a matte viewport, persistent **RGB + Luma Histogram**, separated **Adjustments Panel** + **Tools Panel**, centered utility dialogs, bottom status strip, and keyboard shortcuts (`⌘Z`, `⌘⇧Z`, `⌘E`, `\`, `0`).
 - **Tiled full-resolution export**: bounded-memory streaming export to `Pictures/LightSpot` as **JPEG** or **PNG**, with **sRGB** or **Display P3** ICC profile embedding, EXIF/XMP/IPTC preservation, and optional GPS location stripping.
 
 ## Mobile Screenshots
@@ -33,7 +33,7 @@ No cloud required, no accounts, no subscriptions, and full non-destructive editi
 |---|---|---|---|
 | <img src="docs/screenshots/mobile-histogram.png" width="180" alt="Mobile live histogram overlay"> | <img src="docs/screenshots/mobile-looks.png" width="180" alt="Mobile looks browser"> | <img src="docs/screenshots/mobile-layers.png" width="180" alt="Mobile layers bottom sheet"> | <img src="docs/screenshots/mobile-export.png" width="180" alt="Mobile export bottom sheet"> |
 
-## Desktop Screenshots
+## Tablet & Googlebook Screenshots
 
 **Home gallery (editorial 4:5 darkroom cards)**
 

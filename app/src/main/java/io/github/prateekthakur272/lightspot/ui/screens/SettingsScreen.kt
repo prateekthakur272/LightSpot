@@ -1,5 +1,11 @@
 package io.github.prateekthakur272.lightspot.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +40,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,6 +69,7 @@ fun SettingsScreen(
     onOpenLicenses: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val gpuAvailable = remember { runCatching { LightSpotEngine.gpuAvailable }.getOrDefault(false) }
     val gpuName = remember { runCatching { LightSpotEngine.gpuDeviceName }.getOrDefault("") }
     val engineSummary = remember {
@@ -269,28 +278,101 @@ fun SettingsScreen(
                     }
                 }
 
-                SettingsCard(title = "ABOUT") {
+                SettingsCard(title = "REPORT ISSUE", padded = false) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                openGitHubIssueTab(
+                                    context = context,
+                                    engineSummary = engineSummary,
+                                    gpuAvailable = gpuAvailable,
+                                    gpuName = gpuName,
+                                )
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("LightSpot", color = DarkroomTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("v1.0.0", color = DarkroomAccent, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                        Icon(
+                            imageVector = AppIcons.BugReport,
+                            contentDescription = null,
+                            tint = DarkroomAccent,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Report a bug on GitHub",
+                                color = DarkroomTextPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "Opens issue form with device & engine details pre-filled",
+                                color = DarkroomTextTertiary,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open →", color = DarkroomAccent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
-                    Text(engineSummary, color = DarkroomTextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                    Text(
-                        "100% offline. No cloud, no accounts, no tracking.",
-                        color = DarkroomTextTertiary,
-                        fontSize = 12.sp,
-                    )
+                }
+
+                SettingsCard(title = "ABOUT", padded = false) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("LightSpot", color = DarkroomTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("v1.0.0", color = DarkroomAccent, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        Text(engineSummary, color = DarkroomTextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text(
+                            "100% offline. No cloud, no accounts, no tracking.",
+                            color = DarkroomTextTertiary,
+                            fontSize = 12.sp,
+                        )
+                    }
                     HorizontalDivider(color = DarkroomBorder.copy(alpha = 0.55f))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                openInCustomTab(context, Uri.parse("https://github.com/prateekthakur272/LightSpot"))
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Source code",
+                                color = DarkroomTextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "github.com/prateekthakur272/LightSpot",
+                                color = DarkroomTextTertiary,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        Text("Open →", color = DarkroomAccent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                    HorizontalDivider(color = DarkroomBorder.copy(alpha = 0.55f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
                             .clickable(onClick = onOpenLicenses)
-                            .padding(vertical = 4.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -313,6 +395,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsCard(
     title: String,
+    padded: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -330,8 +413,10 @@ private fun SettingsCard(
                 .clip(RoundedCornerShape(12.dp))
                 .background(DarkroomSurface)
                 .border(1.dp, DarkroomBorder, RoundedCornerShape(12.dp))
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .then(
+                    if (padded) Modifier.padding(horizontal = 16.dp, vertical = 14.dp) else Modifier,
+                ),
+            verticalArrangement = if (padded) Arrangement.spacedBy(12.dp) else Arrangement.Top,
             content = content,
         )
     }
@@ -385,5 +470,66 @@ private fun SettingsToggle(label: String, checked: Boolean, onCheckedChange: (Bo
                 uncheckedTrackColor = DarkroomBackground,
             ),
         )
+    }
+}
+
+private fun openGitHubIssueTab(
+    context: Context,
+    engineSummary: String,
+    gpuAvailable: Boolean,
+    gpuName: String,
+) {
+    val gpuLine = if (gpuAvailable) gpuName.ifBlank { "Vulkan GPU" } else "Unavailable (CPU)"
+    val body = buildString {
+        appendLine("## What happened")
+        appendLine("<!-- Describe the bug or issue clearly. -->")
+        appendLine()
+        appendLine("## Steps to reproduce")
+        appendLine("1. ")
+        appendLine("2. ")
+        appendLine("3. ")
+        appendLine()
+        appendLine("## Expected behavior")
+        appendLine("<!-- What did you expect to happen? -->")
+        appendLine()
+        appendLine("## Environment")
+        appendLine("- **App:** LightSpot v1.0.0")
+        appendLine("- **Device:** ${Build.MANUFACTURER} ${Build.MODEL}")
+        appendLine("- **Android:** ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+        appendLine("- **Engine:** $engineSummary")
+        appendLine("- **GPU:** $gpuLine")
+        appendLine()
+        appendLine("## Additional context")
+        appendLine("<!-- Add screenshots, sample format (JPEG/PNG/DNG/RAW), or logs if relevant. -->")
+    }
+
+    val uri = Uri.parse("https://github.com/prateekthakur272/LightSpot/issues/new")
+        .buildUpon()
+        .appendQueryParameter("labels", "bug")
+        .appendQueryParameter("title", "[Bug] ")
+        .appendQueryParameter("body", body)
+        .build()
+
+    openInCustomTab(context, uri)
+}
+
+private fun openInCustomTab(context: Context, uri: Uri) {
+    val colors = CustomTabColorSchemeParams.Builder()
+        .setToolbarColor(DarkroomSurface.toArgb())
+        .setNavigationBarColor(DarkroomBackground.toArgb())
+        .build()
+
+    val customTabsIntent = CustomTabsIntent.Builder()
+        .setDefaultColorSchemeParams(colors)
+        .setColorScheme(CustomTabsIntent.COLOR_SCHEME_DARK)
+        .setShowTitle(true)
+        .build()
+
+    runCatching {
+        customTabsIntent.launchUrl(context, uri)
+    }.onFailure {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+        }
     }
 }

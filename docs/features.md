@@ -2,9 +2,7 @@
 
 ## Home gallery & importing
 - **Recent edits grid**: displays non-destructive project thumbnails with `RAW` pill badges and active edit-count badges.
-- **Import**:
-  - Android **Photo Picker** for JPEG, PNG, WebP, HEIC, GIF, BMP.
-  - System **Document Picker** for camera RAW files (`.dng`, `.cr2`, `.cr3`, `.nef`, `.arw`, `.rw2`, `.orf`, `.raf`, `.pef`, `.srw`, `.x3f`, …).
+- **Import**: single **`+ Import`** menu with **Library** (Android Photo Picker) and **Files** (system Document Picker) — both support JPEG, PNG, WebP, HEIC, GIF, BMP, and camera RAW files (`.dng`, `.cr2`, `.cr3`, `.nef`, `.arw`, `.rw2`, `.orf`, `.raf`, `.pef`, `.srw`, `.x3f`, …).
 - **Persistence**: each project stores metadata, `editJson`, thumbnail, and optional source copy offline in `filesDir/projects/<id>/`.
 
 ## Editor workflows
@@ -16,14 +14,14 @@
 - **Hold-to-compare**: long-press anywhere on the photo (or hold the compare button) for `BEFORE / AFTER`.
 - **Smart double-tap zoom**: toggles between `1×` Fit and `2.5×` zoom; pinch-to-zoom up to `5×` with pan.
 
-### Tablet & Desktop (`>= 600 dp`)
+### Tablets & Googlebooks (`>= 600 dp`)
 - **Top workstation bar**: `← Library`, `LIGHTSPOT`, filename, `RAW` badge, resolution + edit count pill, live render status pill (`Ready` / `Rendering…` / `ms • GPU`), grouped **Undo / Redo** capsule, **Reset**, **Compare** toggle, and **Export** button.
 - **Adjustments panel**: always-visible RGB + Luma **Histogram** with channel legend dots, active tool sliders (custom bipolar darkroom sliders with center zero tick mark, monospaced signed values, tap value to reset), **Looks** browser, and **Layers** stack.
 - **Separated Tools panel**: dedicated vertical rail with **Auto**, **Looks**, and **Layers** (with count badge) pinned at the top, followed by every individual tool with active amber indicator bars.
 - **Desktop status strip**: clickable `FIT / ZOOM`, color pipeline readout (`LINEAR RAW • 32F` / `LINEAR sRGB • 32F`), and keyboard shortcut hints.
 - **Centered utility dialogs**: Export and Layers open as crisp, symmetric darkroom dialogs instead of wide bottom sheets.
 
-### Desktop keyboard shortcuts
+### Googlebook / Desktop keyboard shortcuts
 
 | Shortcut | Action |
 |---|---|
